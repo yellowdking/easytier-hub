@@ -1,0 +1,11 @@
+# Binaries
+/bin/
+/dist/
+easytier-hub
+*.exe
+
+# Local test / debug artifacts
+*.log
+*.out
+coverage.txt
+.env
