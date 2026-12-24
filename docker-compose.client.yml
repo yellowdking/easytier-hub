@@ -1,0 +1,31 @@
+services:
+  easytier-hub:
+    # 将 <dockerhub-user> 替换为你的 Docker Hub 用户名
+    image: <dockerhub-user>/easytier-hub:latest
+    container_name: easytier-hub
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    volumes:
+      - ./data:/etc/easytier-hub
+      - /etc/machine-id:/etc/machine-id:ro
+    environment:
+      # 方式 A：直接粘贴服务端启动日志里输出的 ET_TOKEN（最简单）
+      ET_TOKEN: "ethub://v1.replace-with-server-token"
+
+      # 方式 B：手动填服务端地址（如果不用 ET_TOKEN，取消下面 4 行注释并删掉 ET_TOKEN）
+      # ET_ROLE: client
+      # ET_PEERS: "1.2.3.4:11010"
+      # ET_NETWORK: my-network
+      # ET_SECRET: change-me-strong-secret
+
+      # ===== 常用可选 =====
+      # ET_IPV4: "10.144.144.2/24"
+      # ET_PROXY: "192.168.10.0/24"
+      # ET_SOCKS5: "1080"
+      # ET_PORT_FORWARD: "tcp:127.0.0.1:8080->10.126.126.1:80"
+      # ET_ACCEPT_DNS: "true"

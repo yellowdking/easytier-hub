@@ -181,8 +181,9 @@ type SupervisorDaemon struct {
 	SocketPath string
 	LogDir     string
 
-	mu    sync.Mutex
-	procs map[string]*managedProc
+	mu       sync.Mutex
+	procs    map[string]*managedProc
+	rpcPorts map[string]int
 }
 
 type managedProc struct {
@@ -213,6 +214,7 @@ func NewSupervisorDaemon(binDir, configDir, socketPath, logDir string) *Supervis
 		SocketPath: socketPath,
 		LogDir:     logDir,
 		procs:      make(map[string]*managedProc),
+		rpcPorts:   make(map[string]int),
 	}
 }
 
@@ -401,7 +403,11 @@ func (d *SupervisorDaemon) superviseLoop(ctx context.Context, mp *managedProc) {
 		}
 
 		cmd := exec.Command(coreBin, "-c", tomlPath)
-		cmd.Env = append(os.Environ(), readEnvFile(envPath)...)
+		envList := readEnvFile(envPath)
+		if !hasEnvKey(envList, "ET_RPC_PORTAL") {
+			envList = append(envList, fmt.Sprintf("ET_RPC_PORTAL=127.0.0.1:%d", d.fallbackRPCPort(mp.name)))
+		}
+		cmd.Env = append(os.Environ(), envList...)
 		cmd.Stdout = io.MultiWriter(os.Stdout, logFile)
 		cmd.Stderr = io.MultiWriter(os.Stderr, logFile)
 
@@ -503,6 +509,35 @@ func (d *SupervisorDaemon) instanceState(name string) string {
 
 func (d *SupervisorDaemon) logPath(name string) string {
 	return filepath.Join(d.LogDir, name+".log")
+}
+
+func (d *SupervisorDaemon) fallbackRPCPort(name string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if p, ok := d.rpcPorts[name]; ok {
+		return p
+	}
+	used := make(map[int]bool, len(d.rpcPorts))
+	for _, p := range d.rpcPorts {
+		used[p] = true
+	}
+	for p := config.DefaultRPCPortStart; p < config.DefaultRPCPortStart+1000; p++ {
+		if !used[p] {
+			d.rpcPorts[name] = p
+			return p
+		}
+	}
+	return config.DefaultRPCPortStart
+}
+
+func hasEnvKey(envs []string, key string) bool {
+	prefix := key + "="
+	for _, kv := range envs {
+		if strings.HasPrefix(kv, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func readEnvFile(path string) []string {

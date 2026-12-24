@@ -1,6 +1,7 @@
 services:
   easytier-hub:
-    image: yellowdking/easytier-hub:latest
+    # 将 <dockerhub-user> 替换为你的 Docker Hub 用户名
+    image: <dockerhub-user>/easytier-hub:latest
     container_name: easytier-hub
     restart: unless-stopped
     network_mode: host
@@ -10,5 +11,28 @@ services:
     devices:
       - /dev/net/tun:/dev/net/tun
     volumes:
+      # 持久化配置与自动生成的密钥（重建容器不丢失）
       - ./data:/etc/easytier-hub
       - /etc/machine-id:/etc/machine-id:ro
+    environment:
+      # ===== 必填 =====
+      ET_ROLE: server
+      ET_NETWORK: my-network
+      # 网络密钥（>= 8 位；留空则首次启动自动生成并保存在 ./data）
+      ET_SECRET: change-me-strong-secret
+
+      # ===== 常用可选 =====
+      ET_PORT: "11010"
+      # 默认 private（仅本网络，拒绝其他网络接入与中继）；多网络自用可改 whitelist 并配 ET_WHITELIST
+      ET_PROTECTION: private
+      # 公网 IP 或域名（留空自动探测，用于生成客户端加入口令与 WireGuard Endpoint）
+      # ET_PUBLIC_ADDR: "1.2.3.4"
+      # 虚拟 IP 模式: dhcp（默认自动分配）| static（配合 ET_IPV4）| no_tun（仅中继不建网卡）
+      # ET_IP_MODE: dhcp
+      # ET_IPV4: "10.144.144.1/24"
+      # 局域网子网代理（支持网段映射，如 192.168.1.0/24->10.200.1.0/24）
+      # ET_PROXY: "192.168.1.0/24"
+
+      # ===== WireGuard 入口（可选，供手机等设备用 WireGuard 接入） =====
+      # ET_WG_PORT: "51820"
+      # ET_WG_CLIENTS: "phone=10.126.126.200/24,ipad=10.126.126.201/24"

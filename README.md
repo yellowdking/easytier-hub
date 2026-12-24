@@ -1,70 +1,92 @@
 # easytier-hub
 
-Linux 端 EasyTier 交互式安装与配置工具，支持二进制与 Docker 两种部署形态，内置服务端私有节点保护、交互式修改配置与 WireGuard 入口管理。
+Linux 端 EasyTier 部署与管理工具，提供两种清晰形态：
+- **宿主机二进制版**：交互式菜单向导，适合直接 SSH 登录服务器快速安装与修改。
+- **Docker 版**：声明式配置启动（`docker-compose.yml` 环境变量或直接挂载 `.toml`），改完配置 `docker compose up -d` 即运行。
 
-## 一、纯二进制一键安装（systemd）
+服务端默认强制开启私有节点保护（仅本网络接入，拒绝其他网络握手与中继，管理端口仅绑定本地回环）。
+
+---
+
+## 一、宿主机二进制版（交互向导 + systemd）
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yellowdking/easytier-hub/main/scripts/install.sh | sudo bash
 ```
 
-安装后自动打开交互菜单，后续随时执行 `sudo easytier-hub`（或 `sudo ethub`）进入管理。
+安装完成后自动进入交互菜单，后续随时执行 `sudo easytier-hub`（或 `sudo ethub`）打开：
+- 配置服务端 / 客户端（含选项说明，客户端支持口令一键加入）
+- 修改已有配置（网络、虚拟 IP、访问保护、子网代理、出口节点、SOCKS5、端口转发、高级参数）
+- WireGuard 入口管理（增删手机等客户端并直接导出带公网地址的 `.conf`）
+- 查看节点状态、延迟、路由与日志
 
-## 二、Docker 部署（推荐容器环境）
+---
 
-使用 [docker-compose.yml](docker-compose.yml) 启动容器：
+## 二、Docker 版（配置文件启动）
 
-```bash
-docker compose up -d
+### 方式 1：用 `docker-compose.yml` 环境变量配置（推荐）
+
+1. **部署服务端**：参考 [docker-compose.yml](docker-compose.yml)，改好 `ET_NETWORK` 和 `ET_SECRET` 后启动：
+   ```bash
+   docker compose up -d
+   docker logs easytier-hub
+   ```
+   启动日志会直接输出客户端加入口令 `ET_TOKEN`。
+
+2. **部署客户端**：参考 [docker-compose.client.yml](docker-compose.client.yml)，填入 `ET_TOKEN` 后启动：
+   ```bash
+   docker compose -f docker-compose.client.yml up -d
+   ```
+
+3. **常用运维查询（按需使用）**：
+   ```bash
+   # 查看节点在线状态与延迟
+   docker exec easytier-hub easytier-hub status
+
+   # 导出手机 WireGuard 配置（开启了 ET_WG_PORT 时）
+   docker exec easytier-hub easytier-hub wg export default --client-name phone
+   ```
+
+### 方式 2：直接挂载现成的 `.toml` 文件
+
+如果你已有标准 EasyTier 配置文件，不设置 `ET_ROLE` / `ET_TOKEN`，直接只读挂载即可启动：
+
+```yaml
+services:
+  easytier-hub:
+    image: <dockerhub-user>/easytier-hub:latest
+    container_name: easytier-hub
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_RAW]
+    devices: [/dev/net/tun:/dev/net/tun]
+    volumes:
+      - ./easytier.toml:/etc/easytier-hub/instances/default.toml:ro
+      - /etc/machine-id:/etc/machine-id:ro
 ```
 
-进入交互菜单配置服务端、客户端、修改配置或管理 WireGuard 入口：
+---
 
-```bash
-docker exec -it easytier-hub easytier-hub
-```
+## 环境变量参考（Docker 模式）
 
-容器内支持与宿主机完全一致的全部子命令，例如：
-
-```bash
-docker exec easytier-hub easytier-hub init server --network my-net --port 11010
-docker exec easytier-hub easytier-hub join ethub://v1.xxxxx
-docker exec easytier-hub easytier-hub status
-docker exec easytier-hub easytier-hub wg add-client default --client-name phone --ip 10.126.126.200/24
-docker exec easytier-hub easytier-hub wg export default --client-name phone
-```
-
-## 核心能力
-
-- **服务端模式**：默认开启私有模式（仅本网络接入，拒绝其他网络握手与中继），支持切换网络白名单模式、自动生成强随机密钥、本地回环隔离管理端口、一键生成客户端加入口令。
-- **客户端模式**：支持粘贴服务端口令一键加入，或手动填写服务端地址与凭据。
-- **交互式修改配置**：随时修改基础网络、虚拟 IP 模式（自动分配 / 手动指定 / 仅中继）、访问保护、子网代理与网段映射、出口节点、SOCKS5 代理、端口转发及高级参数，并保留用户手工添加的扩展 TOML 字段。
-- **WireGuard 入口**：支持开启 WireGuard UDP 监听、自动生成并持久化 X25519 私钥、增删客户端、直接导出带公网 Endpoint 的标准 `.conf` 配置。
-- **双后端解耦**：宿主机自动使用 `systemd`，容器内自动使用内置守护进程 `serve`，配置与交互体验完全一致，启动失败自动回滚。
-
-## 常用命令
-
-```bash
-# 打开交互菜单
-sudo easytier-hub
-
-# 配置服务端 / 客户端
-sudo easytier-hub init server --network my-net --port 11010
-sudo easytier-hub token default
-sudo easytier-hub join ethub://v1.xxxxx
-
-# 交互式修改配置
-sudo easytier-hub edit default
-
-# WireGuard 入口管理
-sudo easytier-hub wg default
-sudo easytier-hub wg enable default --port 51820
-sudo easytier-hub wg add-client default --client-name phone --ip 10.126.126.200/24
-sudo easytier-hub wg export default --client-name phone -o phone.conf
-
-# 查看状态与管理实例
-sudo easytier-hub status
-sudo easytier-hub list
-sudo easytier-hub restart default
-sudo easytier-hub logs default
-```
+| 变量 | 说明 | 示例 |
+| :--- | :--- | :--- |
+| `ET_ROLE` | 节点角色（仅填 `ET_TOKEN` 时自动识别为 `client`） | `server` / `client` |
+| `ET_NETWORK` | 网络名称 | `my-network` |
+| `ET_SECRET` | 网络密钥（服务端留空首次自动生成并持久化） | `your-secret-123` |
+| `ET_PORT` | 服务端主监听端口（TCP+UDP） | `11010` |
+| `ET_PROTECTION` | 服务端访问保护（默认 `private`） | `private` / `whitelist` |
+| `ET_WHITELIST` | 白名单网络名（`whitelist` 模式必填，禁止 `*`） | `net1 net2` |
+| `ET_PUBLIC_ADDR` | 服务端公网 IP 或域名（留空自动探测） | `1.2.3.4` |
+| `ET_TOKEN` | 客户端一键加入口令 | `ethub://v1....` |
+| `ET_PEERS` | 客户端手动服务端地址 | `1.2.3.4:11010` |
+| `ET_IP_MODE` | 虚拟 IP 模式 | `dhcp` / `static` / `no_tun` |
+| `ET_IPV4` | 手动指定虚拟 IP | `10.144.144.1/24` |
+| `ET_PROXY` | 局域网子网代理（支持 `源->映射`） | `192.168.1.0/24` |
+| `ET_WG_PORT` | WireGuard 入口 UDP 端口（私钥自动持久化） | `51820` |
+| `ET_WG_CLIENTS` | WireGuard 客户端列表 | `phone=10.126.126.200/24` |
+| `ET_SOCKS5` | 本地 SOCKS5 代理 | `1080` |
+| `ET_PORT_FORWARD` | 端口转发规则 | `tcp:127.0.0.1:8080->10.126.126.1:80` |
+| `ET_ENABLE_EXIT_NODE` | 允许本机作为出口节点 | `true` |
+| `ET_EXIT_NODES` | 指定出口节点虚拟 IP | `10.126.126.1` |
+| `ET_ACCEPT_DNS` | 开启魔法 DNS | `true` |
