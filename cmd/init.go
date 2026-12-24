@@ -88,11 +88,15 @@ func init() {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("客户端 %s 已启动\n", res.Record.Meta.Name)
+			fmt.Printf("客户端 %s 已启动（节点: %s | 网络: %s）\n",
+				res.Record.Meta.Name,
+				res.Record.Config.Hostname,
+				res.Record.Config.NetworkIdentity.NetworkName,
+			)
 			return nil
 		},
 	}
-	clientCmd.Flags().StringVar(&cli.InstanceName, "name", "default", "实例名称")
+	clientCmd.Flags().StringVar(&cli.InstanceName, "name", "", "实例名称（口令模式默认与服务端一致，手动模式默认 default）")
 	clientCmd.Flags().StringVar(&cli.Hostname, "hostname", "", "节点名称")
 	clientCmd.Flags().StringVar(&cli.Token, "token", "", "服务端加入口令")
 	clientCmd.Flags().StringVar(&cli.PeersRaw, "peers", "", "服务端地址（如 IP:11010 或 tcp://IP:11010）")
@@ -131,11 +135,15 @@ func init() {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("客户端 %s 已启动\n", res.Record.Meta.Name)
+			fmt.Printf("客户端 %s 已启动（节点: %s | 网络: %s）\n",
+				res.Record.Meta.Name,
+				res.Record.Config.Hostname,
+				res.Record.Config.NetworkIdentity.NetworkName,
+			)
 			return nil
 		},
 	}
-	joinCmd.Flags().StringVar(&joinIn.InstanceName, "name", "default", "实例名称")
+	joinCmd.Flags().StringVar(&joinIn.InstanceName, "name", "", "实例名称（留空默认与服务端实例名一致）")
 	joinCmd.Flags().StringVar(&joinIn.Hostname, "hostname", "", "节点名称")
 	joinCmd.Flags().StringVar(&joinIn.StaticIPv4, "ipv4", "", "手动指定的虚拟 IP")
 	joinCmd.Flags().StringVar(&joinIn.ProxyCIDRs, "proxy", "", "局域网子网代理 CIDR")

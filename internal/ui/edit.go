@@ -175,7 +175,7 @@ func editBasic(a *app.App, rec *config.InstanceRecord) error {
 		rec.Config.Flags.NoTun = nil
 	case app.IPModeDHCP:
 		if err := huh.NewForm(huh.NewGroup(
-			huh.NewInput().Title("DHCP 初始网段").Placeholder("留空默认 10.126.126.0/24").Value(&dhcpSubnet),
+			huh.NewInput().Title("DHCP 初始网段").Placeholder("留空自动分配（多实例自动错开网段）").Value(&dhcpSubnet),
 		)).Run(); err != nil {
 			return err
 		}
@@ -183,6 +183,12 @@ func editBasic(a *app.App, rec *config.InstanceRecord) error {
 		rec.Config.Flags.NoTun = nil
 		if strings.TrimSpace(dhcpSubnet) != "" {
 			rec.Config.DHCP = strings.TrimSpace(dhcpSubnet)
+		} else if rec.Meta.Role == config.RoleServer {
+			if allocated := a.Store.AllocateServerDHCPSubnet(rec.Meta.Name); allocated != "" {
+				rec.Config.DHCP = allocated
+			} else {
+				rec.Config.DHCP = true
+			}
 		} else {
 			rec.Config.DHCP = true
 		}
@@ -224,10 +230,10 @@ func editServerNet(a *app.App, rec *config.InstanceRecord) error {
 	form := huh.NewForm(
 		huh.NewGroup(
 			huh.NewSelect[string]().
-				Title("访问保护").
+				Title("访问权限（谁可以连这台服务端）").
 				Options(
-					huh.NewOption("仅本网络 — 拒绝其他网络接入与中继", string(config.ProtectionPrivate)),
-					huh.NewOption("网络白名单 — 仅允许指定网络通过本机中继", string(config.ProtectionWhitelist)),
+					huh.NewOption("私有独享（推荐）— 只允许本网络名和密钥正确的设备连入", string(config.ProtectionPrivate)),
+					huh.NewOption("多网络共用 — 允许额外指定的几个网络名共用本机中继", string(config.ProtectionWhitelist)),
 				).
 				Value(&protection),
 			huh.NewInput().Title("主监听端口（TCP+UDP）").Value(&portStr).Validate(validatePortInput),
@@ -254,7 +260,7 @@ func editServerNet(a *app.App, rec *config.InstanceRecord) error {
 					return err
 				}),
 			huh.NewConfirm().
-				Title("协助白名单外节点打洞（仅转发信令，不中继流量）").
+				Title("允许陌生网络借本机打洞？（个人自用建议关闭）").
 				Affirmative("开启").
 				Negative("关闭").
 				Value(&relayAll),

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -20,7 +21,6 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 	protection := string(config.ProtectionPrivate)
 	whitelist := ""
 	relayAllRPC := false
-	portStr := strconv.Itoa(config.DefaultListenPort)
 	publicAddr := runtime.DetectPublicIP(ctx)
 	ipMode := string(app.IPModeDHCP)
 	staticIP := "10.144.144.1/24"
@@ -31,16 +31,16 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 	baseForm := huh.NewForm(
 		huh.NewGroup(
 			huh.NewInput().
-				Title("实例名称").
+				Title("实例名称（本机配置标识，多开时需不同）").
 				Placeholder("default").
 				Value(&instanceName).
 				Validate(config.ValidateInstanceName),
 			huh.NewInput().
-				Title("节点名称").
+				Title("节点名称（组网列表中显示的本机设备名）").
 				Placeholder(hostname).
 				Value(&hostname),
 			huh.NewInput().
-				Title("网络名称").
+				Title("网络名称（同一组网两端必须一致）").
 				Placeholder("my-network").
 				Value(&networkName).
 				Validate(config.ValidateNetworkName),
@@ -55,10 +55,10 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 					return config.ValidateSecret(s, true)
 				}),
 			huh.NewSelect[string]().
-				Title("访问保护").
+				Title("访问权限（谁可以连这台服务端）").
 				Options(
-					huh.NewOption("仅本网络 — 拒绝其他网络接入与中继", string(config.ProtectionPrivate)),
-					huh.NewOption("网络白名单 — 仅允许指定网络通过本机中继", string(config.ProtectionWhitelist)),
+					huh.NewOption("私有独享（推荐）— 只允许本网络名和密钥正确的设备连入", string(config.ProtectionPrivate)),
+					huh.NewOption("多网络共用 — 允许额外指定的几个网络名共用本机中继", string(config.ProtectionWhitelist)),
 				).
 				Value(&protection),
 		),
@@ -67,12 +67,28 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 		return err
 	}
 
+	if a.Store.Exists(instanceName) {
+		overwrite := false
+		if err := huh.NewForm(huh.NewGroup(
+			huh.NewConfirm().
+				Title(fmt.Sprintf("本机已存在实例 %q，是否覆盖原配置？", instanceName)).
+				Affirmative("覆盖").
+				Negative("取消").
+				Value(&overwrite),
+		)).Run(); err != nil {
+			return err
+		}
+		if !overwrite {
+			return nil
+		}
+	}
+
 	if protection == string(config.ProtectionWhitelist) {
 		whitelist = networkName
 		wlForm := huh.NewForm(
 			huh.NewGroup(
 				huh.NewInput().
-					Title("允许中继的网络白名单").
+					Title("允许共用的网络名白名单").
 					Placeholder("多个网络名用空格分隔，禁止填写 *").
 					Value(&whitelist).
 					Validate(func(s string) error {
@@ -80,7 +96,7 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 						return err
 					}),
 				huh.NewConfirm().
-					Title("协助白名单外节点打洞（仅转发信令，不中继流量）").
+					Title("允许陌生网络借本机打洞？（个人自用建议关闭）").
 					Affirmative("开启").
 					Negative("关闭").
 					Value(&relayAllRPC),
@@ -91,11 +107,12 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 		}
 	}
 
+	portStr := strconv.Itoa(a.Store.AllocateServerListenPort(instanceName))
 	netForm := huh.NewForm(
 		huh.NewGroup(
 			huh.NewInput().
-				Title("监听端口").
-				Placeholder("11010").
+				Title("监听端口（TCP+UDP）").
+				Placeholder(portStr).
 				Value(&portStr).
 				Validate(validatePortInput),
 			huh.NewInput().
@@ -105,7 +122,7 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 			huh.NewSelect[string]().
 				Title("虚拟 IP").
 				Options(
-					huh.NewOption("自动分配 — 由网络自动分配虚拟 IP", string(app.IPModeDHCP)),
+					huh.NewOption("自动分配 — 由网络自动分配虚拟 IP（多实例自动错开网段）", string(app.IPModeDHCP)),
 					huh.NewOption("手动指定 — 固定本机虚拟 IP 地址", string(app.IPModeStatic)),
 					huh.NewOption("仅中继 — 不创建虚拟网卡，仅转发流量", string(app.IPModeNoTun)),
 				).

@@ -219,7 +219,11 @@ func (a *App) BuildServerConfig(in ServerInput) (*config.EasyTierConfig, *config
 		Flags: flags,
 	}
 
-	if err := applyIPMode(cfg, in.IPMode, in.DHCPSubnet, in.StaticIPv4, true); err != nil {
+	dhcpSubnet := strings.TrimSpace(in.DHCPSubnet)
+	if (in.IPMode == "" || in.IPMode == IPModeDHCP) && dhcpSubnet == "" {
+		dhcpSubnet = a.Store.AllocateServerDHCPSubnet(instanceName)
+	}
+	if err := applyIPMode(cfg, in.IPMode, dhcpSubnet, in.StaticIPv4, true); err != nil {
 		return nil, nil, err
 	}
 	if err := applyExtensions(cfg, in.ProxyCIDRs, "", in.Socks5Proxy, in.PortForwards, in.WireGuardPort); err != nil {
@@ -246,13 +250,6 @@ func (a *App) BuildServerConfig(in ServerInput) (*config.EasyTierConfig, *config
 }
 
 func (a *App) BuildClientConfig(in ClientInput) (*config.EasyTierConfig, *config.InstanceMeta, error) {
-	instanceName := strings.TrimSpace(in.InstanceName)
-	if instanceName == "" {
-		instanceName = "default"
-	}
-	if err := config.ValidateInstanceName(instanceName); err != nil {
-		return nil, nil, err
-	}
 	hostname := strings.TrimSpace(in.Hostname)
 	if hostname == "" {
 		hostname = DefaultHostname()
@@ -260,6 +257,7 @@ func (a *App) BuildClientConfig(in ClientInput) (*config.EasyTierConfig, *config
 
 	netName := strings.TrimSpace(in.NetworkName)
 	secret := strings.TrimSpace(in.NetworkSecret)
+	tokenInstanceName := ""
 	var peerURIs []string
 
 	if strings.TrimSpace(in.Token) != "" {
@@ -267,6 +265,7 @@ func (a *App) BuildClientConfig(in ClientInput) (*config.EasyTierConfig, *config
 		if err != nil {
 			return nil, nil, err
 		}
+		tokenInstanceName = strings.TrimSpace(payload.InstanceName)
 		netName = payload.NetworkName
 		secret = payload.NetworkSecret
 		peerURIs = payload.Peers
@@ -276,6 +275,18 @@ func (a *App) BuildClientConfig(in ClientInput) (*config.EasyTierConfig, *config
 		if err != nil {
 			return nil, nil, err
 		}
+	}
+
+	instanceName := strings.TrimSpace(in.InstanceName)
+	if instanceName == "" {
+		if tokenInstanceName != "" {
+			instanceName = tokenInstanceName
+		} else {
+			instanceName = "default"
+		}
+	}
+	if err := config.ValidateInstanceName(instanceName); err != nil {
+		return nil, nil, err
 	}
 
 	if err := config.ValidateNetworkName(netName); err != nil {
@@ -581,6 +592,7 @@ func BuildJoinToken(rec *config.InstanceRecord) (string, error) {
 		port = config.DefaultListenPort
 	}
 	return share.Encode(share.JoinPayload{
+		InstanceName:  rec.Meta.Name,
 		NetworkName:   rec.Config.NetworkIdentity.NetworkName,
 		NetworkSecret: rec.Config.NetworkIdentity.NetworkSecret,
 		Peers:         config.BuildServerPublicPeers(rec.Meta.PublicAddr, port),

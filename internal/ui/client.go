@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/charmbracelet/huh"
 	"github.com/yellowdking/easytier-hub/internal/app"
@@ -49,6 +50,12 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 		if err := tokForm.Run(); err != nil {
 			return err
 		}
+		if payload, err := share.Decode(in.Token); err == nil {
+			if payload.InstanceName != "" {
+				in.InstanceName = payload.InstanceName
+			}
+			fmt.Println(dimStyle.Render(fmt.Sprintf("已识别网络: %s | 服务端: %s", payload.NetworkName, strings.Join(payload.Peers, ", "))))
+		}
 	} else {
 		manualForm := huh.NewForm(
 			huh.NewGroup(
@@ -84,18 +91,18 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 	optForm := huh.NewForm(
 		huh.NewGroup(
 			huh.NewInput().
-				Title("实例名称").
-				Placeholder("default").
+				Title("实例名称（本机配置标识）").
+				Placeholder(in.InstanceName).
 				Value(&in.InstanceName).
 				Validate(config.ValidateInstanceName),
 			huh.NewInput().
-				Title("节点名称").
+				Title("节点名称（组网列表中显示的本机设备名）").
 				Placeholder(in.Hostname).
 				Value(&in.Hostname),
 			huh.NewSelect[string]().
 				Title("虚拟 IP").
 				Options(
-					huh.NewOption("自动分配 — 由网络自动分配虚拟 IP", string(app.IPModeDHCP)),
+					huh.NewOption("自动分配 — 跟随服务端自动分配虚拟 IP", string(app.IPModeDHCP)),
 					huh.NewOption("手动指定 — 固定本机虚拟 IP 地址", string(app.IPModeStatic)),
 				).
 				Value(&ipMode),
@@ -112,6 +119,23 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 	if err := optForm.Run(); err != nil {
 		return err
 	}
+
+	if a.Store.Exists(in.InstanceName) {
+		overwrite := false
+		if err := huh.NewForm(huh.NewGroup(
+			huh.NewConfirm().
+				Title(fmt.Sprintf("本机已存在实例 %q，是否覆盖原配置？", in.InstanceName)).
+				Affirmative("覆盖").
+				Negative("取消").
+				Value(&overwrite),
+		)).Run(); err != nil {
+			return err
+		}
+		if !overwrite {
+			return nil
+		}
+	}
+
 	in.IPMode = app.IPMode(ipMode)
 	if in.IPMode == app.IPModeStatic {
 		ipForm := huh.NewForm(
@@ -133,6 +157,10 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(okStyle.Render(fmt.Sprintf("客户端 %s 已启动", res.Record.Meta.Name)))
+	fmt.Println(okStyle.Render(fmt.Sprintf("客户端 %s 已启动（节点: %s | 网络: %s）",
+		res.Record.Meta.Name,
+		res.Record.Config.Hostname,
+		res.Record.Config.NetworkIdentity.NetworkName,
+	)))
 	return nil
 }

@@ -78,15 +78,17 @@ func TestBuildServerAndClientFromJoinToken(t *testing.T) {
 	}
 
 	cliCfg, cliMeta, err := a.BuildClientConfig(ClientInput{
-		InstanceName: "cli",
-		Token:        tok,
-		IPMode:       IPModeDHCP,
+		Token:  tok,
+		IPMode: IPModeDHCP,
 	})
 	if err != nil {
 		t.Fatalf("build client config from token: %v", err)
 	}
 	if cliMeta.Role != config.RoleClient {
 		t.Fatalf("expected client role, got %s", cliMeta.Role)
+	}
+	if cliMeta.Name != "srv" || cliCfg.InstanceName != "srv" {
+		t.Fatalf("expected client to inherit instance name 'srv' from token, got meta=%q cfg=%q", cliMeta.Name, cliCfg.InstanceName)
 	}
 	if cliCfg.NetworkIdentity.NetworkName != "private-mesh" {
 		t.Fatalf("unexpected network name: %s", cliCfg.NetworkIdentity.NetworkName)

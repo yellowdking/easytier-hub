@@ -242,21 +242,22 @@ func wgDisableFlow(a *app.App, rec *config.InstanceRecord) error {
 }
 
 func suggestNextWGIP(rec *config.InstanceRecord) string {
-	used := 200
-	if rec.Config.VpnPortalConfig != nil {
-		used += len(rec.Config.VpnPortalConfig.Clients)
-	}
-	if used > 250 {
-		used = 250
-	}
-	// If static IPv4 is set, match its /24 prefix; otherwise use default EasyTier DHCP subnet 10.126.126.x/24.
 	prefix := "10.126.126"
-	if rec.Config.IPv4 != "" {
-		ipOnly := strings.SplitN(rec.Config.IPv4, "/", 2)[0]
-		parts := strings.Split(ipOnly, ".")
-		if len(parts) == 4 {
-			prefix = strings.Join(parts[:3], ".")
+	if sub, ok := config.VirtualSubnet(rec.Config); ok {
+		octets := sub.Addr().As4()
+		prefix = fmt.Sprintf("%d.%d.%d", octets[0], octets[1], octets[2])
+	}
+	used := make(map[string]bool)
+	if rec.Config.VpnPortalConfig != nil {
+		for _, c := range rec.Config.VpnPortalConfig.Clients {
+			used[strings.SplitN(c.VirtualIP, "/", 2)[0]] = true
 		}
 	}
-	return fmt.Sprintf("%s.%d/24", prefix, used)
+	for last := 200; last <= 250; last++ {
+		cand := fmt.Sprintf("%s.%d", prefix, last)
+		if !used[cand] {
+			return cand + "/24"
+		}
+	}
+	return prefix + ".250/24"
 }

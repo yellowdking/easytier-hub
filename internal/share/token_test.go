@@ -4,6 +4,7 @@ import "testing"
 
 func TestEncodeDecodeRoundTrip(t *testing.T) {
 	in := JoinPayload{
+		InstanceName:  "nc",
 		NetworkName:   "office-mesh",
 		NetworkSecret: "AbCdEfGh12345678",
 		Peers:         []string{"tcp://1.2.3.4:11010", "udp://1.2.3.4:11010"},
@@ -16,7 +17,7 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
 	}
-	if out.NetworkName != in.NetworkName || out.NetworkSecret != in.NetworkSecret || len(out.Peers) != 2 {
+	if out.InstanceName != "nc" || out.NetworkName != in.NetworkName || out.NetworkSecret != in.NetworkSecret || len(out.Peers) != 2 {
 		t.Fatalf("mismatch: got %+v, want %+v", out, in)
 	}
 }

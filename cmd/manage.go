@@ -75,9 +75,9 @@ func init() {
 				if r.Meta.Role == config.RoleServer {
 					role = "服务端"
 					if r.Meta.Protection == config.ProtectionWhitelist {
-						prot = "网络白名单"
+						prot = "白名单"
 					} else {
-						prot = "仅本网络"
+						prot = "私有独享"
 					}
 				}
 				wg := "-"

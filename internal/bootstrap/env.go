@@ -10,6 +10,7 @@ import (
 	"github.com/yellowdking/easytier-hub/internal/app"
 	"github.com/yellowdking/easytier-hub/internal/config"
 	"github.com/yellowdking/easytier-hub/internal/runtime"
+	"github.com/yellowdking/easytier-hub/internal/share"
 )
 
 type Summary struct {
@@ -32,7 +33,15 @@ func ApplyFromEnv(ctx context.Context, a *app.App) (*Summary, error) {
 		return &Summary{Configured: false}, nil
 	}
 
-	instanceName := envOr("ET_INSTANCE_NAME", "default")
+	instanceName := strings.TrimSpace(os.Getenv("ET_INSTANCE_NAME"))
+	if instanceName == "" && token != "" {
+		if payload, err := share.Decode(token); err == nil && payload.InstanceName != "" {
+			instanceName = payload.InstanceName
+		}
+	}
+	if instanceName == "" {
+		instanceName = "default"
+	}
 	existing, _ := a.Store.Load(instanceName)
 
 	switch config.Role(role) {

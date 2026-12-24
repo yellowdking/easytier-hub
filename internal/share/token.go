@@ -13,6 +13,7 @@ import (
 const tokenPrefix = "ethub://v1."
 
 type JoinPayload struct {
+	InstanceName  string   `json:"i,omitempty"`
 	NetworkName   string   `json:"n"`
 	NetworkSecret string   `json:"s"`
 	Peers         []string `json:"p"`
@@ -50,6 +51,11 @@ func Decode(token string) (JoinPayload, error) {
 }
 
 func validatePayload(p JoinPayload) error {
+	if strings.TrimSpace(p.InstanceName) != "" {
+		if err := config.ValidateInstanceName(p.InstanceName); err != nil {
+			return err
+		}
+	}
 	if err := config.ValidateNetworkName(p.NetworkName); err != nil {
 		return err
 	}

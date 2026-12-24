@@ -123,6 +123,9 @@ func (s *Store) Save(cfg *EasyTierConfig, meta *InstanceMeta) error {
 	if err := ValidateInstance(cfg, meta); err != nil {
 		return err
 	}
+	if err := s.CheckHostConflicts(cfg, meta); err != nil {
+		return err
+	}
 	meta.UpdatedAt = time.Now().UTC()
 
 	if err := os.MkdirAll(s.BaseDir, 0o700); err != nil {

@@ -42,11 +42,14 @@ func printHeader(a *app.App) {
 
 func PrintServerResult(res *app.ApplyResult) {
 	fmt.Println()
-	fmt.Println(okStyle.Render(fmt.Sprintf("服务端 %s 已启动", res.Record.Meta.Name)))
+	fmt.Println(okStyle.Render(fmt.Sprintf("服务端 %s 已启动（节点: %s）", res.Record.Meta.Name, res.Record.Config.Hostname)))
 	fmt.Printf("网络名称: %s\n", res.Record.Config.NetworkIdentity.NetworkName)
 	fmt.Printf("网络密钥: %s\n", res.Record.Config.NetworkIdentity.NetworkSecret)
-	fmt.Printf("保护模式: %s\n", protectionLabel(res.Record.Meta.Protection))
+	fmt.Printf("访问权限: %s\n", protectionLabel(res.Record.Meta.Protection))
 	fmt.Printf("监听地址: %s\n", strings.Join(res.Record.Config.Listeners, ", "))
+	if s, ok := res.Record.Config.DHCP.(string); ok && s != "" {
+		fmt.Printf("虚拟网段: %s（已自动错开本机已有网段）\n", s)
+	}
 	if res.Record.Config.VpnPortalConfig != nil {
 		fmt.Printf("WireGuard: %s\n", res.Record.Config.VpnPortalConfig.WireguardListen)
 	}
@@ -134,9 +137,9 @@ func roleLabel(r config.Role) string {
 
 func protectionLabel(p config.ProtectionMode) string {
 	if p == config.ProtectionWhitelist {
-		return "网络白名单"
+		return "多网络共用（白名单）"
 	}
-	return "仅本网络"
+	return "私有独享（仅本网络）"
 }
 
 func printProgress(msg string) {
