@@ -28,11 +28,28 @@ case "$(uname -m)" in
     ;;
 esac
 
+apply_mirror() {
+  local url="$1"
+  if [ -z "$MIRROR" ]; then
+    echo "$url"
+    return
+  fi
+  case "$url" in
+    "${MIRROR}/"*|*://*"https://"*|*://*"http://"*)
+      echo "$url"
+      ;;
+    *)
+      echo "${MIRROR}/${url}"
+      ;;
+  esac
+}
+
 if [ "$VERSION" = "latest" ]; then
   API_URL="https://api.github.com/repos/${REPO}/releases/latest"
+  MIRRORED_API="$(apply_mirror "$API_URL")"
   VERSION=""
-  if [ -n "$MIRROR" ]; then
-    VERSION="$(curl -fsSL "${MIRROR}/${API_URL}" 2>/dev/null \
+  if [ "$MIRRORED_API" != "$API_URL" ]; then
+    VERSION="$(curl -fsSL "$MIRRORED_API" 2>/dev/null \
       | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
   fi
   if [ -z "$VERSION" ]; then
@@ -47,13 +64,8 @@ fi
 
 ASSET="easytier-hub-linux-${ARCH}"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
-if [ -n "$MIRROR" ]; then
-  DOWNLOAD_URL="${MIRROR}/${BASE_URL}/${ASSET}"
-  SUMS_URL="${MIRROR}/${BASE_URL}/SHA256SUMS"
-else
-  DOWNLOAD_URL="${BASE_URL}/${ASSET}"
-  SUMS_URL="${BASE_URL}/SHA256SUMS"
-fi
+DOWNLOAD_URL="$(apply_mirror "${BASE_URL}/${ASSET}")"
+SUMS_URL="$(apply_mirror "${BASE_URL}/SHA256SUMS")"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT

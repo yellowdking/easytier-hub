@@ -375,6 +375,9 @@ func applyMirror(rawURL, mirror string) string {
 	if !strings.HasSuffix(mirror, "/") {
 		mirror += "/"
 	}
+	if strings.HasPrefix(rawURL, mirror) {
+		return rawURL
+	}
 	return mirror + rawURL
 }
 
