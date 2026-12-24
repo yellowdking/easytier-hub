@@ -293,6 +293,8 @@ func editServerNet(a *app.App, rec *config.InstanceRecord) error {
 	if err != nil {
 		return err
 	}
+	oldPort := rec.Meta.ListenPort
+	oldPub := rec.Meta.PublicAddr
 	rec.Meta.ListenPort = port
 	rec.Meta.PublicAddr = strings.TrimSpace(publicAddr)
 	rec.Config.Listeners = config.BuildServerListeners(port, extraList...)
@@ -302,6 +304,10 @@ func editServerNet(a *app.App, rec *config.InstanceRecord) error {
 		return err
 	}
 	fmt.Println(okStyle.Render("服务端保护与监听配置已更新"))
+	if oldPort != port || oldPub != rec.Meta.PublicAddr {
+		fmt.Println(warnStyle.Render("监听端口或公网地址已变更，请同步更新已有客户端配置:"))
+		PrintServerAccessInfo(rec)
+	}
 	return nil
 }
 

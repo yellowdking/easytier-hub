@@ -134,7 +134,58 @@ func TestCheckHostConflictsRejectsSubnetAndPortOverlap(t *testing.T) {
 		t.Fatalf("expected WireGuard port conflict error, got: %v", err)
 	}
 
-	// 4. Distinct subnet + distinct port succeeds!
+	// 4. Cross-protocol conflict: s2's WireGuard UDP port colliding with s1's main UDP listener (11010)
+	s2WGHitsListener := &EasyTierConfig{
+		InstanceName: "s2",
+		DHCP:         "10.126.127.0/24",
+		Listeners:    BuildServerListeners(11020),
+		VpnPortalConfig: &VpnPortalConfig{
+			Enabled:             BoolPtr(true),
+			WireguardListen:     "0.0.0.0:11010",
+			WireguardPrivateKey: wgKey,
+		},
+		NetworkIdentity: NetworkIdentity{
+			NetworkName:   "net2",
+			NetworkSecret: "secret-two-1234",
+		},
+		Flags: FlagsConfig{
+			PrivateMode:           BoolPtr(true),
+			RelayNetworkWhitelist: StrPtr(""),
+		},
+	}
+	if err := store.Save(s2WGHitsListener, &InstanceMeta{Name: "s2", Role: RoleServer, Protection: ProtectionPrivate, ListenPort: 11020}); err == nil || !strings.Contains(err.Error(), "UDP/11010") {
+		t.Fatalf("expected cross-instance WG vs UDP listener conflict, got: %v", err)
+	}
+
+	// 5. Self-instance conflict: s2's WireGuard UDP port colliding with its own main UDP listener (11020)
+	s2SelfConflict := &EasyTierConfig{
+		InstanceName: "s2",
+		DHCP:         "10.126.127.0/24",
+		Listeners:    BuildServerListeners(11020),
+		VpnPortalConfig: &VpnPortalConfig{
+			Enabled:             BoolPtr(true),
+			WireguardListen:     "0.0.0.0:11020",
+			WireguardPrivateKey: wgKey,
+		},
+		NetworkIdentity: NetworkIdentity{
+			NetworkName:   "net2",
+			NetworkSecret: "secret-two-1234",
+		},
+		Flags: FlagsConfig{
+			PrivateMode:           BoolPtr(true),
+			RelayNetworkWhitelist: StrPtr(""),
+		},
+	}
+	if err := store.Save(s2SelfConflict, &InstanceMeta{Name: "s2", Role: RoleServer, Protection: ProtectionPrivate, ListenPort: 11020}); err == nil || !strings.Contains(err.Error(), "同一实例内端口冲突") {
+		t.Fatalf("expected self-instance port conflict, got: %v", err)
+	}
+
+	// 6. AllocateWireGuardPort skips s1's 51820 and suggests 51821
+	if wgPort := store.AllocateWireGuardPort("s2"); wgPort != 51821 {
+		t.Fatalf("expected allocated WG port 51821, got %d", wgPort)
+	}
+
+	// 7. Distinct subnet + distinct port succeeds!
 	s2Clean := &EasyTierConfig{
 		InstanceName: "s2",
 		DHCP:         "10.126.127.0/24",

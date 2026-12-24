@@ -11,6 +11,12 @@ import (
 
 const DefaultEasyTierDHCPSubnet = "10.126.126.0/24"
 
+type boundPort struct {
+	proto string // "tcp" or "udp"
+	port  int
+	label string
+}
+
 // VirtualSubnet returns the IPv4 prefix an instance will attach to its local TUN interface.
 // Returns (prefix, true) when a deterministic subnet is known, or (zero, false) for no_tun.
 func VirtualSubnet(cfg *EasyTierConfig) (netip.Prefix, bool) {
@@ -73,13 +79,8 @@ func (s *Store) AllocateServerListenPort(instanceName string) int {
 		if r.Meta.Name == instanceName {
 			continue
 		}
-		if r.Meta.ListenPort > 0 {
-			usedPorts[r.Meta.ListenPort] = true
-		}
-		for _, uri := range r.Config.Listeners {
-			if _, port, ok := parseURISchemePort(uri); ok {
-				usedPorts[port] = true
-			}
+		for _, bp := range collectBoundPorts(r.Config) {
+			usedPorts[bp.port] = true
 		}
 	}
 	for p := DefaultListenPort; p < DefaultListenPort+1000; p++ {
@@ -90,24 +91,51 @@ func (s *Store) AllocateServerListenPort(instanceName string) int {
 	return DefaultListenPort
 }
 
-// CheckHostConflicts validates that cfg does not collide with another local instance on
-// listening ports, WireGuard UDP port, SOCKS5/port-forward bind ports, or local TUN subnets.
+// AllocateWireGuardPort suggests a free UDP port starting at DefaultWireGuardPort (51820).
+func (s *Store) AllocateWireGuardPort(instanceName string) int {
+	usedUDP := make(map[int]bool)
+	records, _ := s.List()
+	for _, r := range records {
+		for _, bp := range collectBoundPorts(r.Config) {
+			if bp.proto != "udp" {
+				continue
+			}
+			// Allow reusing this instance's own existing WireGuard port
+			if r.Meta.Name == instanceName && strings.HasPrefix(bp.label, "WireGuard ") {
+				continue
+			}
+			usedUDP[bp.port] = true
+		}
+	}
+	for p := DefaultWireGuardPort; p < DefaultWireGuardPort+1000; p++ {
+		if !usedUDP[p] {
+			return p
+		}
+	}
+	return DefaultWireGuardPort
+}
+
+// CheckHostConflicts validates that cfg has no self port conflicts and does not collide with
+// another local instance on TCP/UDP listening ports, WireGuard UDP port, SOCKS5, port forwards, or TUN subnets.
 func (s *Store) CheckHostConflicts(cfg *EasyTierConfig, meta *InstanceMeta) error {
+	myPorts := collectBoundPorts(cfg)
+	if err := checkSelfPortConflicts(myPorts); err != nil {
+		return err
+	}
+
 	records, err := s.List()
 	if err != nil {
 		return nil
 	}
 
 	mySub, hasMySub := VirtualSubnet(cfg)
-	// A client using default dhcp=true inherits the remote server's advertised subnet,
-	// so only treat its subnet as fixed when it is a server, static IP, or explicit DHCP CIDR.
 	isDynamicClientDHCP := meta != nil && meta.Role == RoleClient && cfg.IPv4 == "" && isBoolTrue(cfg.DHCP)
 
 	for _, other := range records {
 		if other.Meta.Name == cfg.InstanceName {
 			continue
 		}
-		if err := checkEndpointConflicts(cfg, other); err != nil {
+		if err := checkCrossPortConflicts(myPorts, other); err != nil {
 			return err
 		}
 		if hasMySub && !isDynamicClientDHCP {
@@ -125,42 +153,93 @@ func (s *Store) CheckHostConflicts(cfg *EasyTierConfig, meta *InstanceMeta) erro
 	return nil
 }
 
-func checkEndpointConflicts(cfg *EasyTierConfig, other *InstanceRecord) error {
-	otherListeners := make(map[string]bool)
-	for _, l := range other.Config.Listeners {
-		if key, ok := listenerKey(l); ok {
-			otherListeners[key] = true
-		}
+func collectBoundPorts(cfg *EasyTierConfig) []boundPort {
+	if cfg == nil {
+		return nil
 	}
+	var out []boundPort
 	for _, l := range cfg.Listeners {
-		if key, ok := listenerKey(l); ok && otherListeners[key] {
-			return fmt.Errorf("监听地址 %s 与本机已有实例 %q 冲突，请更换监听端口", l, other.Meta.Name)
+		if scheme, port, ok := parseURISchemePort(l); ok {
+			out = append(out, boundPort{
+				proto: schemeTransport(scheme),
+				port:  port,
+				label: "监听地址 " + l,
+			})
 		}
 	}
-
-	if cfg.VpnPortalConfig != nil && other.Config.VpnPortalConfig != nil {
-		if samePort(cfg.VpnPortalConfig.WireguardListen, other.Config.VpnPortalConfig.WireguardListen) {
-			return fmt.Errorf("WireGuard 监听端口 %s 与本机已有实例 %q 冲突", cfg.VpnPortalConfig.WireguardListen, other.Meta.Name)
+	if cfg.VpnPortalConfig != nil {
+		if _, portStr, err := net.SplitHostPort(strings.TrimSpace(cfg.VpnPortalConfig.WireguardListen)); err == nil {
+			if p, err := strconv.Atoi(portStr); err == nil {
+				out = append(out, boundPort{
+					proto: "udp",
+					port:  p,
+					label: "WireGuard 端口 " + cfg.VpnPortalConfig.WireguardListen,
+				})
+			}
 		}
 	}
-
-	if cfg.Socks5Proxy != "" && other.Config.Socks5Proxy != "" {
-		if sameURIPort(cfg.Socks5Proxy, other.Config.Socks5Proxy) {
-			return fmt.Errorf("SOCKS5 监听地址 %s 与本机已有实例 %q 冲突", cfg.Socks5Proxy, other.Meta.Name)
+	if cfg.Socks5Proxy != "" {
+		if _, port, ok := parseURISchemePort(cfg.Socks5Proxy); ok {
+			out = append(out, boundPort{
+				proto: "tcp",
+				port:  port,
+				label: "SOCKS5 " + cfg.Socks5Proxy,
+			})
 		}
-	}
-
-	otherPFs := make(map[string]bool)
-	for _, pf := range other.Config.PortForwards {
-		otherPFs[strings.ToLower(pf.Proto)+":"+pf.BindAddr] = true
 	}
 	for _, pf := range cfg.PortForwards {
-		key := strings.ToLower(pf.Proto) + ":" + pf.BindAddr
-		if otherPFs[key] {
-			return fmt.Errorf("端口转发监听 %s 与本机已有实例 %q 冲突", key, other.Meta.Name)
+		if _, portStr, err := net.SplitHostPort(strings.TrimSpace(pf.BindAddr)); err == nil {
+			if p, err := strconv.Atoi(portStr); err == nil {
+				proto := strings.ToLower(pf.Proto)
+				if proto != "udp" {
+					proto = "tcp"
+				}
+				out = append(out, boundPort{
+					proto: proto,
+					port:  p,
+					label: fmt.Sprintf("端口转发 %s:%s", proto, pf.BindAddr),
+				})
+			}
+		}
+	}
+	return out
+}
+
+func checkSelfPortConflicts(ports []boundPort) error {
+	seen := make(map[string]string, len(ports))
+	for _, bp := range ports {
+		key := fmt.Sprintf("%s:%d", bp.proto, bp.port)
+		if prev, dup := seen[key]; dup {
+			return fmt.Errorf("同一实例内端口冲突：%s 与 %s 占用了相同的 %s/%d 端口", bp.label, prev, strings.ToUpper(bp.proto), bp.port)
+		}
+		seen[key] = bp.label
+	}
+	return nil
+}
+
+func checkCrossPortConflicts(myPorts []boundPort, other *InstanceRecord) error {
+	otherPorts := collectBoundPorts(other.Config)
+	otherMap := make(map[string]string, len(otherPorts))
+	for _, bp := range otherPorts {
+		key := fmt.Sprintf("%s:%d", bp.proto, bp.port)
+		otherMap[key] = bp.label
+	}
+	for _, bp := range myPorts {
+		key := fmt.Sprintf("%s:%d", bp.proto, bp.port)
+		if otherLabel, dup := otherMap[key]; dup {
+			return fmt.Errorf("%s 与本机已有实例 %q 的 %s 冲突（%s/%d），请更换端口", bp.label, other.Meta.Name, otherLabel, strings.ToUpper(bp.proto), bp.port)
 		}
 	}
 	return nil
+}
+
+func schemeTransport(scheme string) string {
+	switch strings.ToLower(scheme) {
+	case "udp", "wg", "quic":
+		return "udp"
+	default:
+		return "tcp"
+	}
 }
 
 func (s *Store) usedSubnets(excludeInstance string) []netip.Prefix {
@@ -205,24 +284,4 @@ func parseURISchemePort(raw string) (string, int, bool) {
 		return "", 0, false
 	}
 	return strings.ToLower(u.Scheme), p, true
-}
-
-func listenerKey(raw string) (string, bool) {
-	scheme, port, ok := parseURISchemePort(raw)
-	if !ok {
-		return "", false
-	}
-	return fmt.Sprintf("%s:%d", scheme, port), true
-}
-
-func samePort(a, b string) bool {
-	_, pa, errA := net.SplitHostPort(strings.TrimSpace(a))
-	_, pb, errB := net.SplitHostPort(strings.TrimSpace(b))
-	return errA == nil && errB == nil && pa == pb
-}
-
-func sameURIPort(a, b string) bool {
-	_, pa, okA := parseURISchemePort(a)
-	_, pb, okB := parseURISchemePort(b)
-	return okA && okB && pa == pb
 }

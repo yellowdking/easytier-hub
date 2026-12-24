@@ -168,14 +168,22 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 	}
 
 	wgPort := 0
+	wgDefaultClient := ""
 	if enableWG {
+		wgPortStr = strconv.Itoa(a.Store.AllocateWireGuardPort(instanceName))
+		wgDefaultClient = "phone"
 		wgForm := huh.NewForm(
 			huh.NewGroup(
 				huh.NewInput().
 					Title("WireGuard 监听端口（UDP）").
-					Placeholder("51820").
+					Placeholder(wgPortStr).
 					Value(&wgPortStr).
 					Validate(validatePortInput),
+				huh.NewInput().
+					Title("首个 WireGuard 客户端名称（用于立即生成配置与二维码）").
+					Placeholder("phone").
+					Value(&wgDefaultClient).
+					Validate(config.ValidateWGClientName),
 			),
 		)
 		if err := wgForm.Run(); err != nil {
@@ -186,26 +194,32 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 
 	port, _ := strconv.Atoi(strings.TrimSpace(portStr))
 	res, err := a.ApplyServer(ctx, app.ServerInput{
-		InstanceName:    instanceName,
-		Hostname:        hostname,
-		NetworkName:     networkName,
-		NetworkSecret:   networkSecret,
-		Protection:      config.ProtectionMode(protection),
-		Whitelist:       whitelist,
-		RelayAllPeerRPC: relayAllRPC,
-		ListenPort:      port,
-		PublicAddr:      publicAddr,
-		IPMode:          app.IPMode(ipMode),
-		StaticIPv4:      staticIP,
-		ProxyCIDRs:      proxyCIDRs,
-		GameOptimize:    gameOptimize,
-		WireGuardPort:   wgPort,
+		InstanceName:           instanceName,
+		Hostname:               hostname,
+		NetworkName:            networkName,
+		NetworkSecret:          networkSecret,
+		Protection:             config.ProtectionMode(protection),
+		Whitelist:              whitelist,
+		RelayAllPeerRPC:        relayAllRPC,
+		ListenPort:             port,
+		PublicAddr:             publicAddr,
+		IPMode:                 app.IPMode(ipMode),
+		StaticIPv4:             staticIP,
+		ProxyCIDRs:             proxyCIDRs,
+		GameOptimize:           gameOptimize,
+		WireGuardPort:          wgPort,
+		WireGuardDefaultClient: strings.TrimSpace(wgDefaultClient),
 	}, printProgress)
 	if err != nil {
 		return err
 	}
 
 	PrintServerResult(res)
+	if wgPort > 0 && strings.TrimSpace(wgDefaultClient) != "" {
+		if wgRes, err := a.ExportWireGuardConfig(res.Record.Meta.Name, strings.TrimSpace(wgDefaultClient), nil); err == nil {
+			printWGExportResult(wgRes, true)
+		}
+	}
 	return nil
 }
 

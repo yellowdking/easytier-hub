@@ -81,6 +81,7 @@ type ServerInput struct {
 	EnableUDPBroadcastRelay bool
 	GameOptimize            bool
 	WireGuardPort           int
+	WireGuardDefaultClient  string
 	Mirror                  string
 }
 
@@ -105,6 +106,7 @@ type ClientInput struct {
 	EnableUDPBroadcastRelay bool
 	GameOptimize            bool
 	WireGuardPort           int
+	WireGuardDefaultClient  string
 	Mirror                  string
 }
 
@@ -240,6 +242,11 @@ func (a *App) BuildServerConfig(in ServerInput) (*config.EasyTierConfig, *config
 	}
 	if err := applyExtensions(cfg, in.ProxyCIDRs, "", in.Socks5Proxy, in.PortForwards, in.WireGuardPort); err != nil {
 		return nil, nil, err
+	}
+	if cfg.VpnPortalConfig != nil && strings.TrimSpace(in.WireGuardDefaultClient) != "" {
+		if err := appendDefaultWGClient(cfg, strings.TrimSpace(in.WireGuardDefaultClient)); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	rpcPort, err := a.Store.AllocateRPCPort(instanceName)
@@ -447,6 +454,10 @@ func (a *App) SaveAndRestartWithRollback(cfg *config.EasyTierConfig, meta *confi
 }
 
 func (a *App) EnableWireGuard(instance string, port int, progress func(string)) error {
+	return a.EnableWireGuardWithClient(instance, port, "", "", progress)
+}
+
+func (a *App) EnableWireGuardWithClient(instance string, port int, clientName, virtualIP string, progress func(string)) error {
 	if err := config.ValidatePort(port); err != nil {
 		return err
 	}
@@ -466,7 +477,84 @@ func (a *App) EnableWireGuard(instance string, port int, progress func(string)) 
 	}
 	rec.Config.VpnPortalConfig.Enabled = config.BoolPtr(true)
 	rec.Config.VpnPortalConfig.WireguardListen = fmt.Sprintf("0.0.0.0:%d", port)
+
+	clientName = strings.TrimSpace(clientName)
+	if clientName != "" {
+		if err := config.ValidateWGClientName(clientName); err != nil {
+			return err
+		}
+		exists := false
+		for _, c := range rec.Config.VpnPortalConfig.Clients {
+			if c.Name == clientName {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			if strings.TrimSpace(virtualIP) == "" {
+				virtualIP = SuggestNextWGClientIP(rec.Config)
+			}
+			normIP, err := config.ValidateIPv4CIDRHost(virtualIP)
+			if err != nil {
+				return err
+			}
+			rec.Config.VpnPortalConfig.Clients = append(rec.Config.VpnPortalConfig.Clients, config.VpnPortalClientConfig{
+				Name:      clientName,
+				VirtualIP: normIP,
+			})
+		}
+	}
 	return a.UpdateInstance(rec, progress)
+}
+
+func (a *App) ChangeWireGuardPort(instance string, port int, progress func(string)) error {
+	if err := config.ValidatePort(port); err != nil {
+		return err
+	}
+	rec, err := a.Store.Load(instance)
+	if err != nil {
+		return err
+	}
+	if rec.Config.VpnPortalConfig == nil {
+		return errors.New("该实例尚未开启 WireGuard 入口")
+	}
+	rec.Config.VpnPortalConfig.WireguardListen = fmt.Sprintf("0.0.0.0:%d", port)
+	return a.UpdateInstance(rec, progress)
+}
+
+func SuggestNextWGClientIP(cfg *config.EasyTierConfig) string {
+	prefix := "10.126.126"
+	if sub, ok := config.VirtualSubnet(cfg); ok {
+		octets := sub.Addr().As4()
+		prefix = fmt.Sprintf("%d.%d.%d", octets[0], octets[1], octets[2])
+	}
+	used := make(map[string]bool)
+	if cfg != nil && cfg.VpnPortalConfig != nil {
+		for _, c := range cfg.VpnPortalConfig.Clients {
+			used[strings.SplitN(c.VirtualIP, "/", 2)[0]] = true
+		}
+	}
+	if cfg != nil && strings.TrimSpace(cfg.IPv4) != "" {
+		used[strings.SplitN(strings.TrimSpace(cfg.IPv4), "/", 2)[0]] = true
+	}
+	for last := 200; last <= 250; last++ {
+		cand := fmt.Sprintf("%s.%d", prefix, last)
+		if !used[cand] {
+			return cand + "/24"
+		}
+	}
+	return prefix + ".250/24"
+}
+
+func appendDefaultWGClient(cfg *config.EasyTierConfig, name string) error {
+	if err := config.ValidateWGClientName(name); err != nil {
+		return err
+	}
+	cfg.VpnPortalConfig.Clients = append(cfg.VpnPortalConfig.Clients, config.VpnPortalClientConfig{
+		Name:      name,
+		VirtualIP: SuggestNextWGClientIP(cfg),
+	})
+	return nil
 }
 
 func (a *App) DisableWireGuard(instance string, progress func(string)) error {
@@ -547,6 +635,7 @@ func (a *App) RemoveWireGuardClient(instance, clientName string, progress func(s
 }
 
 type WGExportResult struct {
+	ClientName  string
 	Config      string
 	MergedCIDRs []string
 }
@@ -556,18 +645,37 @@ func (a *App) ExportWireGuardConfig(instance, clientName string, extraCIDRs []st
 	if err != nil {
 		return nil, err
 	}
+	if rec.Config.VpnPortalConfig == nil {
+		return nil, errors.New("该实例未开启 WireGuard 入口")
+	}
+	if len(rec.Config.VpnPortalConfig.Clients) == 0 {
+		return nil, fmt.Errorf("实例 %s 还没有 WireGuard 客户端，请先添加客户端再导出配置（如 easytier-hub wg add-client %s --client-name phone --ip %s）",
+			rec.Meta.Name, rec.Meta.Name, SuggestNextWGClientIP(rec.Config))
+	}
+	clientName = strings.TrimSpace(clientName)
+	if clientName == "" {
+		if len(rec.Config.VpnPortalConfig.Clients) == 1 {
+			clientName = rec.Config.VpnPortalConfig.Clients[0].Name
+		} else {
+			names := make([]string, 0, len(rec.Config.VpnPortalConfig.Clients))
+			for _, c := range rec.Config.VpnPortalConfig.Clients {
+				names = append(names, c.Name)
+			}
+			return nil, fmt.Errorf("存在多个 WireGuard 客户端（%s），请通过 --client-name 指定要导出的客户端", strings.Join(names, ", "))
+		}
+	}
 	if !a.Runner.IsActive(rec.Meta.Name) {
 		return nil, errors.New("实例未运行，请先启动后再导出 WireGuard 配置")
 	}
 
 	mergedExtras := collectExtraAllowedCIDRs(rec, runtime.RouteProxyCIDRs(a.BinDir, rec.Meta.RPCPortal), extraCIDRs)
 
-	parsed, raw, err := runtime.VPNPortalJSONInfo(a.BinDir, rec.Meta.RPCPortal)
+	parsed, _, err := runtime.VPNPortalJSONInfo(a.BinDir, rec.Meta.RPCPortal)
 	if err != nil {
 		return nil, err
 	}
 	var conf string
-	if parsed != nil && clientName != "" {
+	if parsed != nil {
 		for _, c := range parsed.Clients {
 			if c.Name == clientName && strings.TrimSpace(c.ClientConfig) != "" {
 				conf = strings.TrimSpace(c.ClientConfig)
@@ -576,15 +684,12 @@ func (a *App) ExportWireGuardConfig(instance, clientName string, extraCIDRs []st
 		}
 	}
 	if conf == "" {
-		if txt, err := runtime.VPNPortalInfo(a.BinDir, rec.Meta.RPCPortal); err == nil && txt != "" {
-			conf = txt
-		} else {
-			conf = raw
-		}
+		return nil, fmt.Errorf("未在运行中的 WireGuard 入口找到客户端 %q 的配置，请确认服务已重启生效", clientName)
 	}
 	conf = rewriteWGEndpoint(conf, rec.Meta.PublicAddr)
 	conf = mergeWGAllowedIPs(conf, mergedExtras)
 	return &WGExportResult{
+		ClientName:  clientName,
 		Config:      conf,
 		MergedCIDRs: mergedExtras,
 	}, nil

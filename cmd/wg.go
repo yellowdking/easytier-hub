@@ -25,22 +25,50 @@ func init() {
 	}
 
 	var wgPort int
+	var wgInitClient string
 	enableCmd := &cobra.Command{
 		Use:   "enable [instance]",
-		Short: "开启 WireGuard 入口",
+		Short: "开启 WireGuard 入口（可同时创建首个客户端）",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			inst := defaultInstanceArg(args)
-			if err := newApp().EnableWireGuard(inst, wgPort, func(msg string) {
+			a := newApp()
+			if err := a.EnableWireGuardWithClient(inst, wgPort, wgInitClient, "", func(msg string) {
 				fmt.Println("->", msg)
 			}); err != nil {
 				return err
 			}
 			fmt.Printf("实例 %s 已开启 WireGuard 入口（UDP %d）\n", inst, wgPort)
+			if wgInitClient != "" {
+				if res, err := a.ExportWireGuardConfig(inst, wgInitClient, nil); err == nil {
+					fmt.Println()
+					fmt.Println(res.Config)
+				}
+			}
 			return nil
 		},
 	}
 	enableCmd.Flags().IntVar(&wgPort, "port", config.DefaultWireGuardPort, "WireGuard UDP 监听端口")
+	enableCmd.Flags().StringVar(&wgInitClient, "client-name", "", "可选：顺便创建首个客户端名称（如 phone）")
+
+	var setPort int
+	setPortCmd := &cobra.Command{
+		Use:   "set-port [instance]",
+		Short: "修改 WireGuard 监听端口（保留原有密钥与客户端）",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			inst := defaultInstanceArg(args)
+			if err := newApp().ChangeWireGuardPort(inst, setPort, func(msg string) {
+				fmt.Println("->", msg)
+			}); err != nil {
+				return err
+			}
+			fmt.Printf("实例 %s 的 WireGuard 监听端口已更新为 UDP %d（请重新导出/扫码更新客户端配置）\n", inst, setPort)
+			return nil
+		},
+	}
+	setPortCmd.Flags().IntVar(&setPort, "port", 0, "新的 WireGuard UDP 监听端口")
+	_ = setPortCmd.MarkFlagRequired("port")
 
 	disableCmd := &cobra.Command{
 		Use:   "disable [instance]",
@@ -147,6 +175,6 @@ func init() {
 	exportCmd.Flags().BoolVar(&showQR, "qr", false, "在终端打印二维码供手机 WireGuard 扫码导入")
 	exportCmd.Flags().StringVarP(&exportOut, "output", "o", "", "保存到指定文件路径")
 
-	wgCmd.AddCommand(enableCmd, disableCmd, addClientCmd, removeClientCmd, exportCmd)
+	wgCmd.AddCommand(enableCmd, setPortCmd, disableCmd, addClientCmd, removeClientCmd, exportCmd)
 	rootCmd.AddCommand(wgCmd)
 }

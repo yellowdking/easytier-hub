@@ -52,6 +52,7 @@ func (m *SystemdRunner) RenderUnitTemplate() string {
 Description=EasyTier Hub (%%i)
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -86,6 +87,7 @@ func (m *SystemdRunner) EnableAndRestart(instance string) error {
 		return err
 	}
 	unit := UnitName(instance)
+	_ = exec.Command("systemctl", "reset-failed", unit).Run()
 	if out, err := exec.Command("systemctl", "enable", unit).CombinedOutput(); err != nil {
 		return fmt.Errorf("启用服务失败: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
@@ -101,6 +103,7 @@ func (m *SystemdRunner) Start(instance string) error {
 		return err
 	}
 	unit := UnitName(instance)
+	_ = exec.Command("systemctl", "reset-failed", unit).Run()
 	if out, err := exec.Command("systemctl", "start", unit).CombinedOutput(); err != nil {
 		logs, _ := m.Logs(instance, 25)
 		return fmt.Errorf("启动服务失败: %w (%s)\n%s", err, strings.TrimSpace(string(out)), logs)
@@ -118,6 +121,7 @@ func (m *SystemdRunner) Stop(instance string) error {
 
 func (m *SystemdRunner) Restart(instance string) error {
 	unit := UnitName(instance)
+	_ = exec.Command("systemctl", "reset-failed", unit).Run()
 	if out, err := exec.Command("systemctl", "restart", unit).CombinedOutput(); err != nil {
 		logs, _ := m.Logs(instance, 25)
 		return fmt.Errorf("重启服务失败: %w (%s)\n%s", err, strings.TrimSpace(string(out)), logs)
