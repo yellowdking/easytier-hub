@@ -23,12 +23,13 @@ import (
 )
 
 const (
-	easyTierRepo     = "EasyTier/EasyTier"
-	defaultAPIBase   = "https://api.github.com"
-	downloadTimeout  = 5 * time.Minute
-	metadataTimeout  = 20 * time.Second
-	userAgent        = "easytier-hub"
+	easyTierRepo    = "EasyTier/EasyTier"
+	downloadTimeout = 5 * time.Minute
+	metadataTimeout = 20 * time.Second
+	userAgent       = "easytier-hub"
 )
+
+var apiBase = "https://api.github.com"
 
 type Options struct {
 	Version string // "latest" or tag like "v2.7.2"
@@ -110,12 +111,15 @@ func Install(ctx context.Context, opts Options, progress func(msg string)) (*Res
 	if opts.Version == "" {
 		opts.Version = "latest"
 	}
+	if strings.TrimSpace(opts.Mirror) == "" {
+		opts.Mirror = strings.TrimSpace(os.Getenv("EASYTIER_HUB_MIRROR"))
+	}
 	arch, err := ArchName(runtime.GOARCH)
 	if err != nil {
 		return nil, err
 	}
 	emit(progress, "查询 EasyTier 版本...")
-	rel, err := fetchRelease(ctx, opts.Version)
+	rel, err := fetchRelease(ctx, opts.Version, opts.Mirror)
 	if err != nil {
 		return nil, err
 	}
@@ -167,14 +171,23 @@ func Install(ctx context.Context, opts Options, progress func(msg string)) (*Res
 	}, nil
 }
 
-func fetchRelease(ctx context.Context, version string) (*githubRelease, error) {
-	endpoint := fmt.Sprintf("%s/repos/%s/releases/latest", defaultAPIBase, easyTierRepo)
+func fetchRelease(ctx context.Context, version, mirror string) (*githubRelease, error) {
+	endpoint := fmt.Sprintf("%s/repos/%s/releases/latest", strings.TrimRight(apiBase, "/"), easyTierRepo)
 	if version != "" && version != "latest" {
 		if !strings.HasPrefix(version, "v") {
 			version = "v" + version
 		}
-		endpoint = fmt.Sprintf("%s/repos/%s/releases/tags/%s", defaultAPIBase, easyTierRepo, version)
+		endpoint = fmt.Sprintf("%s/repos/%s/releases/tags/%s", strings.TrimRight(apiBase, "/"), easyTierRepo, version)
 	}
+	if strings.TrimSpace(mirror) != "" {
+		if rel, err := fetchReleaseURL(ctx, applyMirror(endpoint, mirror)); err == nil {
+			return rel, nil
+		}
+	}
+	return fetchReleaseURL(ctx, endpoint)
+}
+
+func fetchReleaseURL(ctx context.Context, endpoint string) (*githubRelease, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, metadataTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)

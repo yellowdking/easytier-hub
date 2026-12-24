@@ -6,6 +6,7 @@ INSTALL_BIN="/usr/local/bin/easytier-hub"
 ALIAS_BIN="/usr/local/bin/ethub"
 VERSION="${EASYTIER_HUB_VERSION:-latest}"
 MIRROR="${EASYTIER_HUB_MIRROR:-}"
+MIRROR="${MIRROR%/}"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "请使用 root 或 sudo 运行安装脚本" >&2
@@ -28,8 +29,16 @@ case "$(uname -m)" in
 esac
 
 if [ "$VERSION" = "latest" ]; then
-  VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
-    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  API_URL="https://api.github.com/repos/${REPO}/releases/latest"
+  VERSION=""
+  if [ -n "$MIRROR" ]; then
+    VERSION="$(curl -fsSL "${MIRROR}/${API_URL}" 2>/dev/null \
+      | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+  fi
+  if [ -z "$VERSION" ]; then
+    VERSION="$(curl -fsSL "$API_URL" \
+      | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  fi
   if [ -z "$VERSION" ]; then
     echo "获取最新版本失败" >&2
     exit 1
@@ -39,7 +48,6 @@ fi
 ASSET="easytier-hub-linux-${ARCH}"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 if [ -n "$MIRROR" ]; then
-  MIRROR="${MIRROR%/}"
   DOWNLOAD_URL="${MIRROR}/${BASE_URL}/${ASSET}"
   SUMS_URL="${MIRROR}/${BASE_URL}/SHA256SUMS"
 else

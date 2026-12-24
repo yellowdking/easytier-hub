@@ -102,6 +102,8 @@ func applyServerEnv(ctx context.Context, a *app.App, instanceName string, existi
 		LatencyFirst:            envBool("ET_LATENCY_FIRST"),
 		EnableUDPBroadcastRelay: envBool("ET_UDP_BROADCAST"),
 		GameOptimize:            envBool("ET_GAME_OPTIMIZE"),
+		NoTun:                   envBool("ET_NO_TUN"),
+		UseSmoltcp:              envBool("ET_USE_SMOLTCP"),
 		WireGuardPort:           wgPort,
 	}
 	if in.StaticIPv4 != "" && in.IPMode == "" {
@@ -159,6 +161,8 @@ func applyClientEnv(a *app.App, instanceName, token string, existing *config.Ins
 		DisableP2P:              envBool("ET_DISABLE_P2P"),
 		EnableUDPBroadcastRelay: envBool("ET_UDP_BROADCAST"),
 		GameOptimize:            envBool("ET_GAME_OPTIMIZE"),
+		NoTun:                   envBool("ET_NO_TUN"),
+		UseSmoltcp:              envBool("ET_USE_SMOLTCP"),
 		WireGuardPort:           wgPort,
 	}
 	if in.StaticIPv4 != "" && in.IPMode == "" {

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/charmbracelet/huh"
@@ -12,7 +13,7 @@ import (
 
 func RunInstallWizard(ctx context.Context, a *app.App) error {
 	version := "latest"
-	mirror := ""
+	mirror := strings.TrimSpace(os.Getenv("EASYTIER_HUB_MIRROR"))
 	form := huh.NewForm(
 		huh.NewGroup(
 			huh.NewInput().

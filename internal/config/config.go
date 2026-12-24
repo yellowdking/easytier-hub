@@ -92,7 +92,8 @@ type FlagsConfig struct {
 	RelayNetworkWhitelist *string `toml:"relay_network_whitelist,omitempty"`
 	RelayAllPeerRPC       *bool   `toml:"relay_all_peer_rpc,omitempty"`
 	ForeignRelayBpsLimit  *uint64 `toml:"foreign_relay_bps_limit,omitempty"`
-	NoTun                 *bool   `toml:"no_tun,omitempty"`
+	NoTun                   *bool   `toml:"no_tun,omitempty"`
+	UseSmoltcp              *bool   `toml:"use_smoltcp,omitempty"`
 	LatencyFirst          *bool   `toml:"latency_first,omitempty"`
 	DisableP2P            *bool   `toml:"disable_p2p,omitempty"`
 	EnableExitNode        *bool   `toml:"enable_exit_node,omitempty"`

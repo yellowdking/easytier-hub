@@ -80,6 +80,8 @@ type ServerInput struct {
 	LatencyFirst            bool
 	EnableUDPBroadcastRelay bool
 	GameOptimize            bool
+	NoTun                   bool
+	UseSmoltcp              bool
 	WireGuardPort           int
 	WireGuardDefaultClient  string
 	Mirror                  string
@@ -105,6 +107,8 @@ type ClientInput struct {
 	DisableP2P              bool
 	EnableUDPBroadcastRelay bool
 	GameOptimize            bool
+	NoTun                   bool
+	UseSmoltcp              bool
 	WireGuardPort           int
 	WireGuardDefaultClient  string
 	Mirror                  string
@@ -240,6 +244,12 @@ func (a *App) BuildServerConfig(in ServerInput) (*config.EasyTierConfig, *config
 	if err := applyIPMode(cfg, in.IPMode, dhcpSubnet, in.StaticIPv4, true); err != nil {
 		return nil, nil, err
 	}
+	if in.NoTun {
+		cfg.Flags.NoTun = config.BoolPtr(true)
+	}
+	if in.UseSmoltcp {
+		cfg.Flags.UseSmoltcp = config.BoolPtr(true)
+	}
 	if err := applyExtensions(cfg, in.ProxyCIDRs, "", in.Socks5Proxy, in.PortForwards, in.WireGuardPort); err != nil {
 		return nil, nil, err
 	}
@@ -353,6 +363,12 @@ func (a *App) BuildClientConfig(in ClientInput) (*config.EasyTierConfig, *config
 
 	if err := applyIPMode(cfg, in.IPMode, in.DHCPSubnet, in.StaticIPv4, false); err != nil {
 		return nil, nil, err
+	}
+	if in.NoTun {
+		cfg.Flags.NoTun = config.BoolPtr(true)
+	}
+	if in.UseSmoltcp {
+		cfg.Flags.UseSmoltcp = config.BoolPtr(true)
 	}
 	if err := applyExtensions(cfg, in.ProxyCIDRs, in.ExitNodes, in.Socks5Proxy, in.PortForwards, in.WireGuardPort); err != nil {
 		return nil, nil, err
