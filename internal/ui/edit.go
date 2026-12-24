@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/yellowdking/easytier-hub/internal/app"
 	"github.com/yellowdking/easytier-hub/internal/config"
+	"github.com/yellowdking/easytier-hub/internal/runtime"
 )
 
 func RunEditMenu(a *app.App, instanceName string) error {
@@ -232,8 +233,8 @@ func editServerNet(a *app.App, rec *config.InstanceRecord) error {
 			huh.NewSelect[string]().
 				Title("访问权限（谁可以连这台服务端）").
 				Options(
-					huh.NewOption("私有独享（推荐）— 只允许本网络名和密钥正确的设备连入", string(config.ProtectionPrivate)),
-					huh.NewOption("多网络共用 — 允许额外指定的几个网络名共用本机中继", string(config.ProtectionWhitelist)),
+					huh.NewOption("私有独享（推荐）— 自己或同组朋友凭网络名和密钥连入，外人全拒", string(config.ProtectionPrivate)),
+					huh.NewOption("多网络共用（高级）— 同端口隔开多个互不连通的网做中转", string(config.ProtectionWhitelist)),
 				).
 				Value(&protection),
 			huh.NewInput().Title("主监听端口（TCP+UDP）").Value(&portStr).Validate(validatePortInput),
@@ -341,10 +342,14 @@ func editClientPeers(a *app.App, rec *config.InstanceRecord) error {
 
 func editProxyNetworks(a *app.App, rec *config.InstanceRecord) error {
 	raw := config.FormatProxyNetworks(rec.Config.ProxyNetworks)
+	placeholder := "留空关闭；如 192.168.1.0/24（网段冲突可用 192.168.1.0/24->10.200.1.0/24）"
+	if detected := runtime.DetectLocalLANSubnets(); len(detected) > 0 {
+		placeholder = fmt.Sprintf("留空关闭；检测到本机内网: %s", strings.Join(detected, ", "))
+	}
 	form := huh.NewForm(huh.NewGroup(
 		huh.NewInput().
 			Title("局域网子网代理").
-			Placeholder("留空关闭；支持 192.168.1.0/24 或 192.168.1.0/24->10.200.1.0/24").
+			Placeholder(placeholder).
 			Value(&raw).
 			Validate(func(s string) error {
 				_, err := config.ParseProxyNetworks(s)
@@ -452,6 +457,7 @@ func editAdvancedFlags(a *app.App, rec *config.InstanceRecord) error {
 	f := rec.Config.Flags
 	acceptDNS := f.AcceptDNS != nil && *f.AcceptDNS
 	latencyFirst := f.LatencyFirst != nil && *f.LatencyFirst
+	udpBroadcast := f.EnableUDPBroadcastRelay != nil && *f.EnableUDPBroadcastRelay
 	disableP2P := f.DisableP2P != nil && *f.DisableP2P
 	kcpProxy := f.EnableKCPProxy != nil && *f.EnableKCPProxy
 	quicProxy := f.EnableQUICProxy != nil && *f.EnableQUICProxy
@@ -469,8 +475,11 @@ func editAdvancedFlags(a *app.App, rec *config.InstanceRecord) error {
 			Title("魔法 DNS — 允许直接用节点名互相访问").
 			Affirmative("开启").Negative("关闭").Value(&acceptDNS),
 		huh.NewConfirm().
-			Title("延迟优先 — 优先选择延迟更低的中继/路径").
+			Title("延迟优先 — 优先选择延迟更低的中继/路径（游戏联机推荐）").
 			Affirmative("开启").Negative("关闭").Value(&latencyFirst),
+		huh.NewConfirm().
+			Title("UDP 广播转发 — 方便局域网联机游戏自动发现房间").
+			Affirmative("开启").Negative("关闭").Value(&udpBroadcast),
 		huh.NewConfirm().
 			Title("禁用 P2P — 强制所有流量经服务端中继").
 			Affirmative("开启").Negative("关闭").Value(&disableP2P),
@@ -509,6 +518,7 @@ func editAdvancedFlags(a *app.App, rec *config.InstanceRecord) error {
 
 	rec.Config.Flags.AcceptDNS = optionalTrue(acceptDNS)
 	rec.Config.Flags.LatencyFirst = optionalTrue(latencyFirst)
+	rec.Config.Flags.EnableUDPBroadcastRelay = optionalTrue(udpBroadcast)
 	rec.Config.Flags.DisableP2P = optionalTrue(disableP2P)
 	rec.Config.Flags.EnableKCPProxy = optionalTrue(kcpProxy)
 	rec.Config.Flags.EnableQUICProxy = optionalTrue(quicProxy)

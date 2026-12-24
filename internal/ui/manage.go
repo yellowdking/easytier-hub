@@ -49,7 +49,7 @@ func RunManageView(a *app.App) error {
 			huh.NewOption("查看日志", "logs"),
 		}
 		if rec.Meta.Role == config.RoleServer {
-			options = append(options, huh.NewOption("查看加入命令", "token"))
+			options = append(options, huh.NewOption("查看接入信息（Linux 命令 + 手机/电脑 App 参数）", "token"))
 		}
 		options = append(options,
 			huh.NewOption("删除实例", "delete"),
@@ -113,13 +113,7 @@ func RunManageView(a *app.App) error {
 				fmt.Println(logs)
 			}
 		case "token":
-			tok, err := app.BuildJoinToken(rec)
-			if err != nil {
-				fmt.Println(errStyle.Render("错误: " + err.Error()))
-			} else {
-				fmt.Println("加入命令:")
-				fmt.Println("  easytier-hub join " + tok)
-			}
+			PrintServerAccessInfo(rec)
 		case "delete":
 			confirm := false
 			cForm := huh.NewForm(huh.NewGroup(

@@ -64,6 +64,9 @@ func init() {
 	serverCmd.Flags().StringVar(&srv.Socks5Proxy, "socks5", "", "开启 SOCKS5 代理（如 1080 或 127.0.0.1:1080）")
 	serverCmd.Flags().StringVar(&srv.PortForwards, "port-forward", "", "端口转发（如 tcp:0.0.0.0:8080->10.126.126.2:80）")
 	serverCmd.Flags().BoolVar(&srv.AcceptDNS, "accept-dns", false, "开启魔法 DNS")
+	serverCmd.Flags().BoolVar(&srv.LatencyFirst, "latency-first", false, "优先低延迟路径")
+	serverCmd.Flags().BoolVar(&srv.EnableUDPBroadcastRelay, "udp-broadcast", false, "开启局域网 UDP 广播转发")
+	serverCmd.Flags().BoolVar(&srv.GameOptimize, "game", false, "开启游戏联机优化（延迟优先 + 局域网广播转发）")
 	serverCmd.Flags().IntVar(&srv.WireGuardPort, "wg-port", 0, "开启 WireGuard 入口监听端口（UDP，如 51820）")
 	serverCmd.Flags().StringVar(&srv.Mirror, "mirror", "", "GitHub 下载加速前缀")
 
@@ -113,6 +116,8 @@ func init() {
 	clientCmd.Flags().BoolVar(&cli.AcceptDNS, "accept-dns", false, "开启魔法 DNS")
 	clientCmd.Flags().BoolVar(&cli.LatencyFirst, "latency-first", false, "优先低延迟路径")
 	clientCmd.Flags().BoolVar(&cli.DisableP2P, "disable-p2p", false, "禁用 P2P 直连")
+	clientCmd.Flags().BoolVar(&cli.EnableUDPBroadcastRelay, "udp-broadcast", false, "开启局域网 UDP 广播转发")
+	clientCmd.Flags().BoolVar(&cli.GameOptimize, "game", false, "开启游戏联机优化（延迟优先 + 局域网广播转发）")
 	clientCmd.Flags().IntVar(&cli.WireGuardPort, "wg-port", 0, "开启 WireGuard 入口监听端口（UDP）")
 	clientCmd.Flags().StringVar(&cli.Mirror, "mirror", "", "GitHub 下载加速前缀")
 
@@ -173,6 +178,25 @@ func init() {
 		},
 	}
 
+	infoCmd := &cobra.Command{
+		Use:   "info [instance]",
+		Short: "查看服务端接入信息（Linux 一键命令与手机/电脑 App 参数）",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := "default"
+			if len(args) == 1 {
+				name = args[0]
+			}
+			a := newApp()
+			rec, err := a.Store.Load(name)
+			if err != nil {
+				return err
+			}
+			ui.PrintServerAccessInfo(rec)
+			return nil
+		},
+	}
+
 	initCmd.AddCommand(serverCmd, clientCmd)
-	rootCmd.AddCommand(initCmd, joinCmd, tokenCmd)
+	rootCmd.AddCommand(initCmd, joinCmd, tokenCmd, infoCmd)
 }

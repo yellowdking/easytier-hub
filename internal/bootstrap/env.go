@@ -96,10 +96,13 @@ func applyServerEnv(ctx context.Context, a *app.App, instanceName string, existi
 		StaticIPv4:      strings.TrimSpace(os.Getenv("ET_IPV4")),
 		ProxyCIDRs:      strings.TrimSpace(os.Getenv("ET_PROXY")),
 		EnableExitNode:  envBool("ET_ENABLE_EXIT_NODE"),
-		Socks5Proxy:     strings.TrimSpace(os.Getenv("ET_SOCKS5")),
-		PortForwards:    strings.TrimSpace(os.Getenv("ET_PORT_FORWARD")),
-		AcceptDNS:       envBool("ET_ACCEPT_DNS"),
-		WireGuardPort:   wgPort,
+		Socks5Proxy:             strings.TrimSpace(os.Getenv("ET_SOCKS5")),
+		PortForwards:            strings.TrimSpace(os.Getenv("ET_PORT_FORWARD")),
+		AcceptDNS:               envBool("ET_ACCEPT_DNS"),
+		LatencyFirst:            envBool("ET_LATENCY_FIRST"),
+		EnableUDPBroadcastRelay: envBool("ET_UDP_BROADCAST"),
+		GameOptimize:            envBool("ET_GAME_OPTIMIZE"),
+		WireGuardPort:           wgPort,
 	}
 	if in.StaticIPv4 != "" && in.IPMode == "" {
 		in.IPMode = app.IPModeStatic
@@ -151,10 +154,12 @@ func applyClientEnv(a *app.App, instanceName, token string, existing *config.Ins
 		EnableExitNode: envBool("ET_ENABLE_EXIT_NODE"),
 		Socks5Proxy:    strings.TrimSpace(os.Getenv("ET_SOCKS5")),
 		PortForwards:   strings.TrimSpace(os.Getenv("ET_PORT_FORWARD")),
-		AcceptDNS:      envBool("ET_ACCEPT_DNS"),
-		LatencyFirst:   envBool("ET_LATENCY_FIRST"),
-		DisableP2P:     envBool("ET_DISABLE_P2P"),
-		WireGuardPort:  wgPort,
+		AcceptDNS:               envBool("ET_ACCEPT_DNS"),
+		LatencyFirst:            envBool("ET_LATENCY_FIRST"),
+		DisableP2P:              envBool("ET_DISABLE_P2P"),
+		EnableUDPBroadcastRelay: envBool("ET_UDP_BROADCAST"),
+		GameOptimize:            envBool("ET_GAME_OPTIMIZE"),
+		WireGuardPort:           wgPort,
 	}
 	if in.StaticIPv4 != "" && in.IPMode == "" {
 		in.IPMode = app.IPModeStatic

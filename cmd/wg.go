@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+	"github.com/yellowdking/easytier-hub/internal/app"
 	"github.com/yellowdking/easytier-hub/internal/config"
 	"github.com/yellowdking/easytier-hub/internal/ui"
 )
@@ -98,29 +99,52 @@ func init() {
 	removeClientCmd.Flags().StringVar(&rmClientName, "client-name", "", "要删除的客户端名称")
 	_ = removeClientCmd.MarkFlagRequired("client-name")
 
-	var exportClient, exportOut string
+	var exportClient, exportOut, extraCIDRsRaw string
+	var showQR bool
 	exportCmd := &cobra.Command{
 		Use:   "export [instance]",
-		Short: "查看或导出 WireGuard 客户端配置",
+		Short: "查看或导出 WireGuard 客户端配置（自动合并内网路由，支持二维码）",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			inst := defaultInstanceArg(args)
-			conf, err := newApp().ExportWireGuardConfig(inst, exportClient)
+			var extraCIDRs []string
+			if extraCIDRsRaw != "" {
+				parsed, err := config.ParseProxyNetworks(extraCIDRsRaw)
+				if err != nil {
+					return err
+				}
+				for _, item := range parsed {
+					if item.MappedCIDR != "" {
+						extraCIDRs = append(extraCIDRs, item.MappedCIDR)
+					} else {
+						extraCIDRs = append(extraCIDRs, item.CIDR)
+					}
+				}
+			}
+			res, err := newApp().ExportWireGuardConfig(inst, exportClient, extraCIDRs)
 			if err != nil {
 				return err
 			}
 			if exportOut != "" {
-				if err := os.WriteFile(exportOut, []byte(conf+"\n"), 0o600); err != nil {
+				if err := os.WriteFile(exportOut, []byte(res.Config+"\n"), 0o600); err != nil {
 					return err
 				}
 				fmt.Println("已导出到", exportOut)
 				return nil
 			}
-			fmt.Println(conf)
+			fmt.Println(res.Config)
+			if showQR {
+				if qr, err := app.RenderQRCode(res.Config); err == nil {
+					fmt.Println()
+					fmt.Print(qr)
+				}
+			}
 			return nil
 		},
 	}
 	exportCmd.Flags().StringVar(&exportClient, "client-name", "", "指定导出的客户端名称（留空输出全部）")
+	exportCmd.Flags().StringVar(&extraCIDRsRaw, "extra-cidrs", "", "额外追加到 AllowedIPs 的内网网段（逗号分隔，如 192.168.1.0/24）")
+	exportCmd.Flags().BoolVar(&showQR, "qr", false, "在终端打印二维码供手机 WireGuard 扫码导入")
 	exportCmd.Flags().StringVarP(&exportOut, "output", "o", "", "保存到指定文件路径")
 
 	wgCmd.AddCommand(enableCmd, disableCmd, addClientCmd, removeClientCmd, exportCmd)

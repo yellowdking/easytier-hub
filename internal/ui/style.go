@@ -43,20 +43,44 @@ func printHeader(a *app.App) {
 func PrintServerResult(res *app.ApplyResult) {
 	fmt.Println()
 	fmt.Println(okStyle.Render(fmt.Sprintf("服务端 %s 已启动（节点: %s）", res.Record.Meta.Name, res.Record.Config.Hostname)))
-	fmt.Printf("网络名称: %s\n", res.Record.Config.NetworkIdentity.NetworkName)
-	fmt.Printf("网络密钥: %s\n", res.Record.Config.NetworkIdentity.NetworkSecret)
 	fmt.Printf("访问权限: %s\n", protectionLabel(res.Record.Meta.Protection))
 	fmt.Printf("监听地址: %s\n", strings.Join(res.Record.Config.Listeners, ", "))
 	if s, ok := res.Record.Config.DHCP.(string); ok && s != "" {
 		fmt.Printf("虚拟网段: %s（已自动错开本机已有网段）\n", s)
 	}
+	if res.Record.Config.Flags.EnableUDPBroadcastRelay != nil && *res.Record.Config.Flags.EnableUDPBroadcastRelay {
+		fmt.Println("联机优化: 已开启（延迟优先 + 局域网广播转发）")
+	}
 	if res.Record.Config.VpnPortalConfig != nil {
 		fmt.Printf("WireGuard: %s\n", res.Record.Config.VpnPortalConfig.WireguardListen)
 	}
-	if res.JoinCommand != "" {
+	PrintServerAccessInfo(res.Record)
+}
+
+func PrintServerAccessInfo(rec *config.InstanceRecord) {
+	if rec == nil || rec.Meta == nil || rec.Meta.Role != config.RoleServer {
+		return
+	}
+	port := rec.Meta.ListenPort
+	if port == 0 {
+		port = config.DefaultListenPort
+	}
+	peers := config.BuildServerPublicPeers(rec.Meta.PublicAddr, port)
+	tok, _ := app.BuildJoinToken(rec)
+
+	fmt.Println()
+	if tok != "" {
+		fmt.Println(titleStyle.Render("Linux 节点一键加入（家服 / 其他服务器）:"))
+		fmt.Println("  easytier-hub join " + tok)
 		fmt.Println()
-		fmt.Println("客户端一键加入:")
-		fmt.Println("  " + res.JoinCommand)
+	}
+	fmt.Println(titleStyle.Render("手机 / 电脑 EasyTier App 接入参数（直连 / 朋友联机）:"))
+	fmt.Printf("  网络名称: %s\n", rec.Config.NetworkIdentity.NetworkName)
+	fmt.Printf("  网络密钥: %s\n", rec.Config.NetworkIdentity.NetworkSecret)
+	if len(peers) > 0 {
+		fmt.Printf("  服务器地址: %s\n", strings.Join(peers, "  或  "))
+	} else {
+		fmt.Printf("  监听端口: %d（请填本机公网 IP:%d）\n", port, port)
 	}
 }
 

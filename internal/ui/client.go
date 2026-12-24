@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/yellowdking/easytier-hub/internal/app"
 	"github.com/yellowdking/easytier-hub/internal/config"
+	"github.com/yellowdking/easytier-hub/internal/runtime"
 	"github.com/yellowdking/easytier-hub/internal/share"
 )
 
@@ -106,14 +107,6 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 					huh.NewOption("手动指定 — 固定本机虚拟 IP 地址", string(app.IPModeStatic)),
 				).
 				Value(&ipMode),
-			huh.NewInput().
-				Title("局域网子网代理").
-				Placeholder("可选，如 192.168.10.0/24 或 192.168.1.0/24->10.200.1.0/24").
-				Value(&in.ProxyCIDRs).
-				Validate(func(s string) error {
-					_, err := config.ParseProxyNetworks(s)
-					return err
-				}),
 		),
 	)
 	if err := optForm.Run(); err != nil {
@@ -153,6 +146,12 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 		in.StaticIPv4 = staticIP
 	}
 
+	proxyCIDRs, err := promptProxySubnets()
+	if err != nil {
+		return err
+	}
+	in.ProxyCIDRs = proxyCIDRs
+
 	res, err := a.ApplyClient(ctx, in, printProgress)
 	if err != nil {
 		return err
@@ -162,5 +161,66 @@ func RunClientWizard(ctx context.Context, a *app.App) error {
 		res.Record.Config.Hostname,
 		res.Record.Config.NetworkIdentity.NetworkName,
 	)))
+	if len(res.Record.Config.ProxyNetworks) > 0 {
+		fmt.Printf("已开放局域网内网: %s（手机等设备接入后可直接访问）\n", config.FormatProxyNetworks(res.Record.Config.ProxyNetworks))
+	}
 	return nil
+}
+
+func promptProxySubnets() (string, error) {
+	detected := runtime.DetectLocalLANSubnets()
+	if len(detected) == 0 {
+		raw := ""
+		err := huh.NewForm(huh.NewGroup(
+			huh.NewInput().
+				Title("开放本机局域网内网（可选）").
+				Placeholder("留空不开放；例如 192.168.1.0/24（外网冲突可用 192.168.1.0/24->10.200.1.0/24）").
+				Value(&raw).
+				Validate(func(s string) error {
+					_, err := config.ParseProxyNetworks(s)
+					return err
+				}),
+		)).Run()
+		return raw, err
+	}
+
+	choice := "none"
+	opts := []huh.Option[string]{
+		huh.NewOption("不开放内网（普通客户端或游戏联机推荐）", "none"),
+	}
+	for _, sub := range detected {
+		opts = append(opts, huh.NewOption(fmt.Sprintf("开放本机内网 %s（家里服务器供外网手机访问）", sub), sub))
+	}
+	if len(detected) > 1 {
+		all := strings.Join(detected, ", ")
+		opts = append(opts, huh.NewOption("全部开放 ("+all+")", all))
+	}
+	opts = append(opts, huh.NewOption("手动输入 / 配置网段映射（如外网 Wi-Fi 网段与家里重复）", "custom"))
+
+	if err := huh.NewForm(huh.NewGroup(
+		huh.NewSelect[string]().
+			Title("是否开放本机所在局域网？").
+			Options(opts...).
+			Value(&choice),
+	)).Run(); err != nil {
+		return "", err
+	}
+	if choice == "none" {
+		return "", nil
+	}
+	if choice != "custom" {
+		return choice, nil
+	}
+	raw := detected[0]
+	err := huh.NewForm(huh.NewGroup(
+		huh.NewInput().
+			Title("输入开放的局域网网段").
+			Placeholder("如 192.168.1.0/24 或冲突映射 192.168.1.0/24->10.200.1.0/24").
+			Value(&raw).
+			Validate(func(s string) error {
+				_, err := config.ParseProxyNetworks(s)
+				return err
+			}),
+	)).Run()
+	return raw, err
 }

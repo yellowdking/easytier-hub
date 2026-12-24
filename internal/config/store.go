@@ -54,6 +54,7 @@ var managedFlagKeys = []string{
 	"accept_dns",
 	"enable_kcp_proxy",
 	"enable_quic_proxy",
+	"enable_udp_broadcast_relay",
 	"data_compress_algo",
 	"mtu",
 }

@@ -24,6 +24,15 @@ func RouteTable(binDir, rpcPortal string) (string, error) {
 	return runCLI(binDir, rpcPortal, "route")
 }
 
+// RouteProxyCIDRs queries `easytier-cli -o json route` and collects all advertised proxy CIDRs in the mesh.
+func RouteProxyCIDRs(binDir, rpcPortal string) []string {
+	raw, err := runCLI(binDir, rpcPortal, "-o", "json", "route")
+	if err != nil || raw == "" {
+		return nil
+	}
+	return ExtractRouteProxyCIDRs([]byte(raw))
+}
+
 func NodeInfo(binDir, rpcPortal string) (string, error) {
 	return runCLI(binDir, rpcPortal, "node")
 }

@@ -148,3 +148,35 @@ func TestRewriteWGEndpoint(t *testing.T) {
 		t.Fatalf("rewriteWGEndpoint:\ngot:  %q\nwant: %q", got, want)
 	}
 }
+
+func TestMergeWGAllowedIPsAndQR(t *testing.T) {
+	in := "[Peer]\nAllowedIPs = 10.126.126.0/24\nEndpoint = 1.2.3.4:51820"
+	got := mergeWGAllowedIPs(in, []string{"192.168.1.0/24", "10.126.126.0/24", "10.200.2.0/24"})
+	want := "[Peer]\nAllowedIPs = 10.126.126.0/24, 192.168.1.0/24, 10.200.2.0/24\nEndpoint = 1.2.3.4:51820"
+	if got != want {
+		t.Fatalf("mergeWGAllowedIPs:\ngot:  %q\nwant: %q", got, want)
+	}
+	qr, err := RenderQRCode(got)
+	if err != nil || len(qr) < 20 {
+		t.Fatalf("RenderQRCode failed: err=%v len=%d", err, len(qr))
+	}
+}
+
+func TestGameOptimizeFlags(t *testing.T) {
+	a := New(t.TempDir(), t.TempDir())
+	cfg, _, err := a.BuildServerConfig(ServerInput{
+		InstanceName: "game",
+		NetworkName:  "ror2-room",
+		ListenPort:   45124,
+		GameOptimize: true,
+	})
+	if err != nil {
+		t.Fatalf("build game server: %v", err)
+	}
+	if cfg.Flags.LatencyFirst == nil || !*cfg.Flags.LatencyFirst {
+		t.Fatal("expected latency_first=true for game optimize")
+	}
+	if cfg.Flags.EnableUDPBroadcastRelay == nil || !*cfg.Flags.EnableUDPBroadcastRelay {
+		t.Fatal("expected enable_udp_broadcast_relay=true for game optimize")
+	}
+}

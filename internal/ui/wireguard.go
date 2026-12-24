@@ -152,9 +152,8 @@ func wgAddClientFlow(a *app.App, rec *config.InstanceRecord) error {
 		return err
 	}
 	fmt.Println(okStyle.Render(fmt.Sprintf("已添加 WireGuard 客户端 %s", name)))
-	if conf, err := a.ExportWireGuardConfig(rec.Meta.Name, strings.TrimSpace(name)); err == nil && conf != "" {
-		fmt.Println("\n客户端 WireGuard 配置:")
-		fmt.Println(conf)
+	if res, err := a.ExportWireGuardConfig(rec.Meta.Name, strings.TrimSpace(name), nil); err == nil && res.Config != "" {
+		printWGExportResult(res, true)
 	}
 	return nil
 }
@@ -195,12 +194,45 @@ func wgExportFlow(a *app.App, rec *config.InstanceRecord) error {
 			return err
 		}
 	}
-	conf, err := a.ExportWireGuardConfig(rec.Meta.Name, clientName)
+
+	extraRaw := ""
+	showQR := clientName != ""
+	if clientName != "" {
+		if err := huh.NewForm(huh.NewGroup(
+			huh.NewInput().
+				Title("额外追加允许访问的内网网段（可选）").
+				Placeholder("已在线节点的子网会自动加入；如需手动补充可填如 192.168.1.0/24").
+				Value(&extraRaw).
+				Validate(func(s string) error {
+					_, err := config.ParseProxyNetworks(s)
+					return err
+				}),
+			huh.NewConfirm().
+				Title("在终端显示二维码（手机 WireGuard 直接扫码导入）").
+				Affirmative("显示").
+				Negative("仅文本").
+				Value(&showQR),
+		)).Run(); err != nil {
+			return err
+		}
+	}
+
+	var extraCIDRs []string
+	if parsedExtras, err := config.ParseProxyNetworks(extraRaw); err == nil {
+		for _, item := range parsedExtras {
+			if item.MappedCIDR != "" {
+				extraCIDRs = append(extraCIDRs, item.MappedCIDR)
+			} else {
+				extraCIDRs = append(extraCIDRs, item.CIDR)
+			}
+		}
+	}
+
+	res, err := a.ExportWireGuardConfig(rec.Meta.Name, clientName, extraCIDRs)
 	if err != nil {
 		return err
 	}
-	fmt.Println()
-	fmt.Println(conf)
+	printWGExportResult(res, showQR)
 
 	if clientName != "" {
 		savePath := ""
@@ -211,13 +243,27 @@ func wgExportFlow(a *app.App, rec *config.InstanceRecord) error {
 				Value(&savePath),
 		)).Run(); err == nil && strings.TrimSpace(savePath) != "" {
 			cleanPath := filepath.Clean(strings.TrimSpace(savePath))
-			if err := os.WriteFile(cleanPath, []byte(conf+"\n"), 0o600); err != nil {
+			if err := os.WriteFile(cleanPath, []byte(res.Config+"\n"), 0o600); err != nil {
 				return err
 			}
 			fmt.Println(okStyle.Render("已保存到 " + cleanPath))
 		}
 	}
 	return nil
+}
+
+func printWGExportResult(res *app.WGExportResult, showQR bool) {
+	fmt.Println()
+	if len(res.MergedCIDRs) > 0 {
+		fmt.Println(okStyle.Render("已自动将局域网内网网段加入 AllowedIPs: " + strings.Join(res.MergedCIDRs, ", ")))
+	}
+	fmt.Println(res.Config)
+	if showQR {
+		if qr, err := app.RenderQRCode(res.Config); err == nil {
+			fmt.Println("\n手机 WireGuard 扫码导入:")
+			fmt.Print(qr)
+		}
+	}
 }
 
 func wgDisableFlow(a *app.App, rec *config.InstanceRecord) error {

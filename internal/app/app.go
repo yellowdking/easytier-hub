@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/skip2/go-qrcode"
 	"github.com/yellowdking/easytier-hub/internal/config"
 	"github.com/yellowdking/easytier-hub/internal/installer"
 	"github.com/yellowdking/easytier-hub/internal/runner"
@@ -73,33 +74,38 @@ type ServerInput struct {
 	StaticIPv4      string
 	ProxyCIDRs      string
 	EnableExitNode  bool
-	Socks5Proxy     string
-	PortForwards    string
-	AcceptDNS       bool
-	WireGuardPort   int
-	Mirror          string
+	Socks5Proxy             string
+	PortForwards            string
+	AcceptDNS               bool
+	LatencyFirst            bool
+	EnableUDPBroadcastRelay bool
+	GameOptimize            bool
+	WireGuardPort           int
+	Mirror                  string
 }
 
 type ClientInput struct {
-	InstanceName   string
-	Hostname       string
-	Token          string
-	NetworkName    string
-	NetworkSecret  string
-	PeersRaw       string
-	IPMode         IPMode
-	DHCPSubnet     string
-	StaticIPv4     string
-	ProxyCIDRs     string
-	ExitNodes      string
-	EnableExitNode bool
-	Socks5Proxy    string
-	PortForwards   string
-	AcceptDNS      bool
-	LatencyFirst   bool
-	DisableP2P     bool
-	WireGuardPort  int
-	Mirror         string
+	InstanceName            string
+	Hostname                string
+	Token                   string
+	NetworkName             string
+	NetworkSecret           string
+	PeersRaw                string
+	IPMode                  IPMode
+	DHCPSubnet              string
+	StaticIPv4              string
+	ProxyCIDRs              string
+	ExitNodes               string
+	EnableExitNode          bool
+	Socks5Proxy             string
+	PortForwards            string
+	AcceptDNS               bool
+	LatencyFirst            bool
+	DisableP2P              bool
+	EnableUDPBroadcastRelay bool
+	GameOptimize            bool
+	WireGuardPort           int
+	Mirror                  string
 }
 
 type ApplyResult struct {
@@ -196,6 +202,12 @@ func (a *App) BuildServerConfig(in ServerInput) (*config.EasyTierConfig, *config
 	}
 	if in.AcceptDNS {
 		flags.AcceptDNS = config.BoolPtr(true)
+	}
+	if in.GameOptimize || in.LatencyFirst {
+		flags.LatencyFirst = config.BoolPtr(true)
+	}
+	if in.GameOptimize || in.EnableUDPBroadcastRelay {
+		flags.EnableUDPBroadcastRelay = config.BoolPtr(true)
 	}
 
 	extraListeners, err := splitListenerList(in.ExtraListeners)
@@ -304,7 +316,7 @@ func (a *App) BuildClientConfig(in ClientInput) (*config.EasyTierConfig, *config
 	flags := config.FlagsConfig{
 		EnableEncryption: config.BoolPtr(true),
 	}
-	if in.LatencyFirst {
+	if in.GameOptimize || in.LatencyFirst {
 		flags.LatencyFirst = config.BoolPtr(true)
 	}
 	if in.DisableP2P {
@@ -315,6 +327,9 @@ func (a *App) BuildClientConfig(in ClientInput) (*config.EasyTierConfig, *config
 	}
 	if in.AcceptDNS {
 		flags.AcceptDNS = config.BoolPtr(true)
+	}
+	if in.GameOptimize || in.EnableUDPBroadcastRelay {
+		flags.EnableUDPBroadcastRelay = config.BoolPtr(true)
 	}
 
 	cfg := &config.EasyTierConfig{
@@ -531,30 +546,126 @@ func (a *App) RemoveWireGuardClient(instance, clientName string, progress func(s
 	return a.UpdateInstance(rec, progress)
 }
 
-func (a *App) ExportWireGuardConfig(instance, clientName string) (string, error) {
+type WGExportResult struct {
+	Config      string
+	MergedCIDRs []string
+}
+
+func (a *App) ExportWireGuardConfig(instance, clientName string, extraCIDRs []string) (*WGExportResult, error) {
 	rec, err := a.Store.Load(instance)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if !a.Runner.IsActive(rec.Meta.Name) {
-		return "", errors.New("实例未运行，请先启动后再导出 WireGuard 配置")
+		return nil, errors.New("实例未运行，请先启动后再导出 WireGuard 配置")
 	}
+
+	mergedExtras := collectExtraAllowedCIDRs(rec, runtime.RouteProxyCIDRs(a.BinDir, rec.Meta.RPCPortal), extraCIDRs)
+
 	parsed, raw, err := runtime.VPNPortalJSONInfo(a.BinDir, rec.Meta.RPCPortal)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
+	var conf string
 	if parsed != nil && clientName != "" {
 		for _, c := range parsed.Clients {
 			if c.Name == clientName && strings.TrimSpace(c.ClientConfig) != "" {
-				return rewriteWGEndpoint(strings.TrimSpace(c.ClientConfig), rec.Meta.PublicAddr), nil
+				conf = strings.TrimSpace(c.ClientConfig)
+				break
 			}
 		}
 	}
-	// Fall back to human-readable output from `easytier-cli vpn-portal`
-	if txt, err := runtime.VPNPortalInfo(a.BinDir, rec.Meta.RPCPortal); err == nil && txt != "" {
-		return rewriteWGEndpoint(txt, rec.Meta.PublicAddr), nil
+	if conf == "" {
+		if txt, err := runtime.VPNPortalInfo(a.BinDir, rec.Meta.RPCPortal); err == nil && txt != "" {
+			conf = txt
+		} else {
+			conf = raw
+		}
 	}
-	return rewriteWGEndpoint(raw, rec.Meta.PublicAddr), nil
+	conf = rewriteWGEndpoint(conf, rec.Meta.PublicAddr)
+	conf = mergeWGAllowedIPs(conf, mergedExtras)
+	return &WGExportResult{
+		Config:      conf,
+		MergedCIDRs: mergedExtras,
+	}, nil
+}
+
+// RenderQRCode renders compact terminal QR code text using Unicode half-blocks.
+func RenderQRCode(content string) (string, error) {
+	q, err := qrcode.New(content, qrcode.Low)
+	if err != nil {
+		return "", fmt.Errorf("生成二维码失败: %w", err)
+	}
+	return q.ToSmallString(false), nil
+}
+
+func collectExtraAllowedCIDRs(rec *config.InstanceRecord, meshCIDRs, extraCIDRs []string) []string {
+	seen := make(map[string]struct{})
+	var out []string
+	add := func(cidr string) {
+		cidr = strings.TrimSpace(cidr)
+		if cidr == "" {
+			return
+		}
+		if _, ok := seen[cidr]; !ok {
+			seen[cidr] = struct{}{}
+			out = append(out, cidr)
+		}
+	}
+	if rec != nil && rec.Config != nil {
+		for _, pn := range rec.Config.ProxyNetworks {
+			if pn.MappedCIDR != "" {
+				add(pn.MappedCIDR)
+			} else {
+				add(pn.CIDR)
+			}
+		}
+	}
+	for _, c := range meshCIDRs {
+		add(c)
+	}
+	for _, c := range extraCIDRs {
+		add(c)
+	}
+	return out
+}
+
+func mergeWGAllowedIPs(conf string, extraCIDRs []string) string {
+	if len(extraCIDRs) == 0 {
+		return conf
+	}
+	lines := strings.Split(conf, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "AllowedIPs") {
+			continue
+		}
+		eq := strings.Index(trimmed, "=")
+		if eq < 0 {
+			continue
+		}
+		existing := strings.Split(trimmed[eq+1:], ",")
+		seen := make(map[string]struct{})
+		var merged []string
+		for _, item := range existing {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				continue
+			}
+			if _, ok := seen[item]; !ok {
+				seen[item] = struct{}{}
+				merged = append(merged, item)
+			}
+		}
+		for _, extra := range extraCIDRs {
+			if _, ok := seen[extra]; !ok {
+				seen[extra] = struct{}{}
+				merged = append(merged, extra)
+			}
+		}
+		lines[i] = "AllowedIPs = " + strings.Join(merged, ", ")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // rewriteWGEndpoint replaces wildcard "Endpoint = 0.0.0.0:<port> ..." with the server's public address when known.

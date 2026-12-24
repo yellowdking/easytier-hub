@@ -97,11 +97,12 @@ type FlagsConfig struct {
 	DisableP2P            *bool   `toml:"disable_p2p,omitempty"`
 	EnableExitNode        *bool   `toml:"enable_exit_node,omitempty"`
 	EnableEncryption      *bool   `toml:"enable_encryption,omitempty"`
-	AcceptDNS             *bool   `toml:"accept_dns,omitempty"`
-	EnableKCPProxy        *bool   `toml:"enable_kcp_proxy,omitempty"`
-	EnableQUICProxy       *bool   `toml:"enable_quic_proxy,omitempty"`
-	DataCompressAlgo      *string `toml:"data_compress_algo,omitempty"`
-	MTU                   *uint32 `toml:"mtu,omitempty"`
+	AcceptDNS               *bool   `toml:"accept_dns,omitempty"`
+	EnableKCPProxy          *bool   `toml:"enable_kcp_proxy,omitempty"`
+	EnableQUICProxy         *bool   `toml:"enable_quic_proxy,omitempty"`
+	EnableUDPBroadcastRelay *bool   `toml:"enable_udp_broadcast_relay,omitempty"`
+	DataCompressAlgo        *string `toml:"data_compress_algo,omitempty"`
+	MTU                     *uint32 `toml:"mtu,omitempty"`
 }
 
 type InstanceMeta struct {

@@ -90,3 +90,17 @@ services:
 | `ET_ENABLE_EXIT_NODE` | 允许本机作为出口节点 | `true` |
 | `ET_EXIT_NODES` | 指定出口节点虚拟 IP | `10.126.126.1` |
 | `ET_ACCEPT_DNS` | 开启魔法 DNS | `true` |
+| `ET_GAME_OPTIMIZE` | 游戏联机优化（延迟优先 + 局域网广播转发） | `true` |
+
+---
+
+## 典型用法示例
+
+1. **公网服务端 + 家里开放内网 + 外网手机访问**：
+   - 公网服务端创建实例 `home`（选 **私有独享**，如需手机用 WireGuard 则顺手开启 WireGuard 入口）。
+   - 家里服务器执行服务端输出的 `easytier-hub join ...` 或交互选择“配置客户端”，一键勾选开放家里局域网网段。
+   - 外网手机：装 EasyTier App 照 `easytier-hub info home` 参数填入即可；或执行 `easytier-hub wg export home --client-name phone --qr`，用 WireGuard 扫码直连（自动合并家里内网网段到 `AllowedIPs`）。
+
+2. **给朋友联机玩游戏（与家里内网完全隔离）**：
+   - 在同一台公网服务器新建独立实例 `game`（同样选 **私有独享**，开启 **游戏联机优化**，工具自动错开端口和虚拟网段）。
+   - 执行 `easytier-hub info game`，把 3 行 App 参数发给朋友填入 EasyTier 客户端，玩完随时 `easytier-hub stop game` 关闭。

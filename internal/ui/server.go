@@ -25,6 +25,7 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 	ipMode := string(app.IPModeDHCP)
 	staticIP := "10.144.144.1/24"
 	proxyCIDRs := ""
+	gameOptimize := false
 	enableWG := false
 	wgPortStr := strconv.Itoa(config.DefaultWireGuardPort)
 
@@ -57,8 +58,8 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 			huh.NewSelect[string]().
 				Title("访问权限（谁可以连这台服务端）").
 				Options(
-					huh.NewOption("私有独享（推荐）— 只允许本网络名和密钥正确的设备连入", string(config.ProtectionPrivate)),
-					huh.NewOption("多网络共用 — 允许额外指定的几个网络名共用本机中继", string(config.ProtectionWhitelist)),
+					huh.NewOption("私有独享（推荐）— 自己或同组朋友凭网络名和密钥连入，外人全拒", string(config.ProtectionPrivate)),
+					huh.NewOption("多网络共用（高级）— 同端口隔开多个互不连通的网做中转", string(config.ProtectionWhitelist)),
 				).
 				Value(&protection),
 		),
@@ -122,21 +123,26 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 			huh.NewSelect[string]().
 				Title("虚拟 IP").
 				Options(
-					huh.NewOption("自动分配 — 由网络自动分配虚拟 IP（多实例自动错开网段）", string(app.IPModeDHCP)),
+					huh.NewOption("自动分配（推荐）— 自动分配虚拟 IP，多实例自动错开网段", string(app.IPModeDHCP)),
 					huh.NewOption("手动指定 — 固定本机虚拟 IP 地址", string(app.IPModeStatic)),
-					huh.NewOption("仅中继 — 不创建虚拟网卡，仅转发流量", string(app.IPModeNoTun)),
+					huh.NewOption("仅中继 — 不建网卡仅转发（需开 WireGuard 请选自动分配）", string(app.IPModeNoTun)),
 				).
 				Value(&ipMode),
 			huh.NewInput().
 				Title("局域网子网代理").
-				Placeholder("可选，如 192.168.1.0/24 或 192.168.1.0/24->10.200.1.0/24").
+				Placeholder("可选，如 192.168.1.0/24（公网服务端一般留空，在家里服务器填）").
 				Value(&proxyCIDRs).
 				Validate(func(s string) error {
 					_, err := config.ParseProxyNetworks(s)
 					return err
 				}),
 			huh.NewConfirm().
-				Title("开启 WireGuard 入口（供手机等设备用 WireGuard 接入）").
+				Title("开启游戏联机优化（延迟优先 + 局域网广播转发，适合建房联机）").
+				Affirmative("开启").
+				Negative("暂不开启").
+				Value(&gameOptimize),
+			huh.NewConfirm().
+				Title("开启 WireGuard 入口（供手机直接用 WireGuard 扫码连入）").
 				Affirmative("开启").
 				Negative("暂不开启").
 				Value(&enableWG),
@@ -192,6 +198,7 @@ func RunServerWizard(ctx context.Context, a *app.App) error {
 		IPMode:          app.IPMode(ipMode),
 		StaticIPv4:      staticIP,
 		ProxyCIDRs:      proxyCIDRs,
+		GameOptimize:    gameOptimize,
 		WireGuardPort:   wgPort,
 	}, printProgress)
 	if err != nil {
