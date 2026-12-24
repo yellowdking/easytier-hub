@@ -13,12 +13,13 @@ var (
 	Version = "dev"
 	Commit  = "none"
 
-	cfgDir string
-	binDir string
+	cfgDir  string
+	binDir  string
+	backend string
 )
 
 func newApp() *app.App {
-	return app.New(cfgDir, binDir)
+	return app.NewWithBackend(cfgDir, binDir, backend)
 }
 
 var rootCmd = &cobra.Command{
@@ -38,4 +39,5 @@ func Execute() error {
 func init() {
 	rootCmd.PersistentFlags().StringVar(&cfgDir, "config-dir", config.DefaultConfigDir, "实例配置目录")
 	rootCmd.PersistentFlags().StringVar(&binDir, "bin-dir", config.DefaultInstallDir, "EasyTier 核心二进制目录")
+	rootCmd.PersistentFlags().StringVar(&backend, "backend", "auto", "运行后端: auto | systemd | supervisor")
 }

@@ -1,0 +1,14 @@
+services:
+  easytier-hub:
+    image: yellowdking/easytier-hub:latest
+    container_name: easytier-hub
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    volumes:
+      - ./data:/etc/easytier-hub
+      - /etc/machine-id:/etc/machine-id:ro

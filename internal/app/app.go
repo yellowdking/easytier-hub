@@ -30,6 +30,10 @@ type App struct {
 }
 
 func New(configDir, binDir string) *App {
+	return NewWithBackend(configDir, binDir, runner.BackendAuto)
+}
+
+func NewWithBackend(configDir, binDir, backend string) *App {
 	if configDir == "" {
 		configDir = config.DefaultConfigDir
 	}
@@ -38,7 +42,7 @@ func New(configDir, binDir string) *App {
 	}
 	return &App{
 		Store:  config.NewStore(configDir),
-		Runner: runner.NewSystemd(binDir, configDir),
+		Runner: runner.NewAuto(binDir, configDir, backend),
 		BinDir: binDir,
 	}
 }
