@@ -47,6 +47,7 @@ var managedFlagKeys = []string{
 	"relay_all_peer_rpc",
 	"foreign_relay_bps_limit",
 	"no_tun",
+	"use_smoltcp",
 	"latency_first",
 	"disable_p2p",
 	"enable_exit_node",

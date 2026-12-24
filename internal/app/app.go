@@ -128,13 +128,49 @@ func DefaultHostname() string {
 	return strings.TrimSpace(h)
 }
 
+func (a *App) SavedMirror() string {
+	st, err := a.Store.LoadSettings()
+	if err != nil || st == nil {
+		return ""
+	}
+	return st.Mirror
+}
+
+func (a *App) SetMirror(raw string) (string, error) {
+	norm, err := config.NormalizeMirror(raw)
+	if err != nil {
+		return "", err
+	}
+	st, err := a.Store.LoadSettings()
+	if err != nil || st == nil {
+		st = &config.Settings{}
+	}
+	st.Mirror = norm
+	if err := a.Store.SaveSettings(st); err != nil {
+		return "", err
+	}
+	return norm, nil
+}
+
+// ResolveMirror returns the active download mirror in priority order:
+// explicit arg > EASYTIER_HUB_MIRROR env > saved settings > direct GitHub.
+func (a *App) ResolveMirror(explicit string) string {
+	if v := strings.TrimSpace(explicit); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	if v := strings.TrimSpace(os.Getenv("EASYTIER_HUB_MIRROR")); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	return a.SavedMirror()
+}
+
 func (a *App) EnsureCoreInstalled(ctx context.Context, mirror string, progress func(string)) error {
 	if installer.IsInstalled(a.BinDir) {
 		return nil
 	}
 	_, err := installer.Install(ctx, installer.Options{
 		Version: "latest",
-		Mirror:  mirror,
+		Mirror:  a.ResolveMirror(mirror),
 		BinDir:  a.BinDir,
 	}, progress)
 	return err

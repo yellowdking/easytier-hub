@@ -24,7 +24,7 @@ func RunMainMenu(ctx context.Context, a *app.App) error {
 						huh.NewOption("WireGuard 入口 — 添加手机/WG 客户端并导出配置", "wg"),
 						huh.NewOption("查看状态 — 查看在线节点、延迟与路由", "status"),
 						huh.NewOption("管理实例 — 启停、重启、日志、口令与删除", "manage"),
-						huh.NewOption("安装 / 升级核心", "install"),
+						huh.NewOption("升级与加速 — 升级核心/程序、设置下载加速", "install"),
 						huh.NewOption("卸载", "uninstall"),
 						huh.NewOption("退出", "exit"),
 					).
@@ -63,7 +63,7 @@ func RunMainMenu(ctx context.Context, a *app.App) error {
 		if err != nil && !errors.Is(err, huh.ErrUserAborted) {
 			fmt.Println(errStyle.Render("错误: " + err.Error()))
 		}
-		if action != "edit" && action != "wg" && action != "manage" {
+		if action != "edit" && action != "wg" && action != "manage" && action != "install" {
 			waitEnter()
 		}
 	}

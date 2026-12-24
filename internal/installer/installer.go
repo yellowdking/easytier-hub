@@ -24,6 +24,7 @@ import (
 
 const (
 	easyTierRepo    = "EasyTier/EasyTier"
+	hubRepo         = "yellowdking/easytier-hub"
 	downloadTimeout = 5 * time.Minute
 	metadataTimeout = 20 * time.Second
 	userAgent       = "easytier-hub"
@@ -119,7 +120,7 @@ func Install(ctx context.Context, opts Options, progress func(msg string)) (*Res
 		return nil, err
 	}
 	emit(progress, "查询 EasyTier 版本...")
-	rel, err := fetchRelease(ctx, opts.Version, opts.Mirror)
+	rel, err := fetchReleaseForRepo(ctx, easyTierRepo, opts.Version, opts.Mirror)
 	if err != nil {
 		return nil, err
 	}
@@ -171,13 +172,93 @@ func Install(ctx context.Context, opts Options, progress func(msg string)) (*Res
 	}, nil
 }
 
+func SelfUpdate(ctx context.Context, version, mirror string, progress func(string)) (string, error) {
+	if strings.TrimSpace(version) == "" {
+		version = "latest"
+	}
+	if strings.TrimSpace(mirror) == "" {
+		mirror = strings.TrimSpace(os.Getenv("EASYTIER_HUB_MIRROR"))
+	}
+	var arch string
+	switch runtime.GOARCH {
+	case "amd64", "arm64":
+		arch = runtime.GOARCH
+	default:
+		return "", fmt.Errorf("不支持的 CPU 架构: %s", runtime.GOARCH)
+	}
+
+	execPath, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("定位当前程序路径失败: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(execPath); err == nil {
+		execPath = resolved
+	}
+
+	emit(progress, "查询 easytier-hub 版本...")
+	rel, err := fetchReleaseForRepo(ctx, hubRepo, version, mirror)
+	if err != nil {
+		return "", err
+	}
+
+	assetName := fmt.Sprintf("easytier-hub-linux-%s", arch)
+	var assetURL, checksumURL string
+	for _, a := range rel.Assets {
+		switch a.Name {
+		case assetName:
+			assetURL = applyMirror(a.BrowserDownloadURL, mirror)
+		case "SHA256SUMS":
+			checksumURL = applyMirror(a.BrowserDownloadURL, mirror)
+		}
+	}
+	if assetURL == "" {
+		return "", fmt.Errorf("未在 %s 中找到安装包 %s", rel.TagName, assetName)
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(execPath), ".ethub-update-*")
+	if err != nil {
+		return "", fmt.Errorf("创建临时文件失败: %w", err)
+	}
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	emit(progress, fmt.Sprintf("下载 %s (%s) ...", assetName, rel.TagName))
+	if err := downloadFile(ctx, assetURL, tmpPath); err != nil {
+		return "", fmt.Errorf("下载失败: %w", err)
+	}
+	if checksumURL != "" {
+		emit(progress, "校验文件完整性...")
+		if err := verifyChecksum(ctx, checksumURL, assetName, tmpPath); err != nil {
+			return "", err
+		}
+	}
+	if err := os.Chmod(tmpPath, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmpPath, execPath); err != nil {
+		return "", fmt.Errorf("替换程序失败: %w", err)
+	}
+	cleanup = false
+	return rel.TagName, nil
+}
+
 func fetchRelease(ctx context.Context, version, mirror string) (*githubRelease, error) {
-	endpoint := fmt.Sprintf("%s/repos/%s/releases/latest", strings.TrimRight(apiBase, "/"), easyTierRepo)
+	return fetchReleaseForRepo(ctx, easyTierRepo, version, mirror)
+}
+
+func fetchReleaseForRepo(ctx context.Context, repo, version, mirror string) (*githubRelease, error) {
+	endpoint := fmt.Sprintf("%s/repos/%s/releases/latest", strings.TrimRight(apiBase, "/"), repo)
 	if version != "" && version != "latest" {
 		if !strings.HasPrefix(version, "v") {
 			version = "v" + version
 		}
-		endpoint = fmt.Sprintf("%s/repos/%s/releases/tags/%s", strings.TrimRight(apiBase, "/"), easyTierRepo, version)
+		endpoint = fmt.Sprintf("%s/repos/%s/releases/tags/%s", strings.TrimRight(apiBase, "/"), repo, version)
 	}
 	if strings.TrimSpace(mirror) != "" {
 		if rel, err := fetchReleaseURL(ctx, applyMirror(endpoint, mirror)); err == nil {
