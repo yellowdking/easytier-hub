@@ -1,0 +1,128 @@
+package cmd
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
+	"github.com/yellowdking/easytier-hub/internal/config"
+	"github.com/yellowdking/easytier-hub/internal/ui"
+)
+
+func init() {
+	wgCmd := &cobra.Command{
+		Use:   "wg [instance]",
+		Short: "管理 WireGuard 入口与客户端配置",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := ""
+			if len(args) == 1 {
+				name = args[0]
+			}
+			return ui.RunWireGuardMenu(newApp(), name)
+		},
+	}
+
+	var wgPort int
+	enableCmd := &cobra.Command{
+		Use:   "enable [instance]",
+		Short: "开启 WireGuard 入口",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			inst := defaultInstanceArg(args)
+			if err := newApp().EnableWireGuard(inst, wgPort, func(msg string) {
+				fmt.Println("->", msg)
+			}); err != nil {
+				return err
+			}
+			fmt.Printf("实例 %s 已开启 WireGuard 入口（UDP %d）\n", inst, wgPort)
+			return nil
+		},
+	}
+	enableCmd.Flags().IntVar(&wgPort, "port", config.DefaultWireGuardPort, "WireGuard UDP 监听端口")
+
+	disableCmd := &cobra.Command{
+		Use:   "disable [instance]",
+		Short: "关闭 WireGuard 入口",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			inst := defaultInstanceArg(args)
+			if err := newApp().DisableWireGuard(inst, func(msg string) {
+				fmt.Println("->", msg)
+			}); err != nil {
+				return err
+			}
+			fmt.Printf("实例 %s 已关闭 WireGuard 入口\n", inst)
+			return nil
+		},
+	}
+
+	var clientName, clientIP string
+	addClientCmd := &cobra.Command{
+		Use:   "add-client [instance]",
+		Short: "添加 WireGuard 客户端",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			inst := defaultInstanceArg(args)
+			a := newApp()
+			if err := a.AddWireGuardClient(inst, clientName, clientIP, func(msg string) {
+				fmt.Println("->", msg)
+			}); err != nil {
+				return err
+			}
+			fmt.Printf("已添加 WireGuard 客户端 %s (%s)\n", clientName, clientIP)
+			return nil
+		},
+	}
+	addClientCmd.Flags().StringVar(&clientName, "client-name", "", "客户端名称（必填）")
+	addClientCmd.Flags().StringVar(&clientIP, "ip", "", "客户端虚拟 IP（必填，如 10.126.126.200/24）")
+	_ = addClientCmd.MarkFlagRequired("client-name")
+	_ = addClientCmd.MarkFlagRequired("ip")
+
+	var rmClientName string
+	removeClientCmd := &cobra.Command{
+		Use:   "remove-client [instance]",
+		Short: "删除 WireGuard 客户端",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			inst := defaultInstanceArg(args)
+			if err := newApp().RemoveWireGuardClient(inst, rmClientName, func(msg string) {
+				fmt.Println("->", msg)
+			}); err != nil {
+				return err
+			}
+			fmt.Printf("已删除 WireGuard 客户端 %s\n", rmClientName)
+			return nil
+		},
+	}
+	removeClientCmd.Flags().StringVar(&rmClientName, "client-name", "", "要删除的客户端名称")
+	_ = removeClientCmd.MarkFlagRequired("client-name")
+
+	var exportClient, exportOut string
+	exportCmd := &cobra.Command{
+		Use:   "export [instance]",
+		Short: "查看或导出 WireGuard 客户端配置",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			inst := defaultInstanceArg(args)
+			conf, err := newApp().ExportWireGuardConfig(inst, exportClient)
+			if err != nil {
+				return err
+			}
+			if exportOut != "" {
+				if err := os.WriteFile(exportOut, []byte(conf+"\n"), 0o600); err != nil {
+					return err
+				}
+				fmt.Println("已导出到", exportOut)
+				return nil
+			}
+			fmt.Println(conf)
+			return nil
+		},
+	}
+	exportCmd.Flags().StringVar(&exportClient, "client-name", "", "指定导出的客户端名称（留空输出全部）")
+	exportCmd.Flags().StringVarP(&exportOut, "output", "o", "", "保存到指定文件路径")
+
+	wgCmd.AddCommand(enableCmd, disableCmd, addClientCmd, removeClientCmd, exportCmd)
+	rootCmd.AddCommand(wgCmd)
+}

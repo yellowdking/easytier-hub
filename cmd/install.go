@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/yellowdking/easytier-hub/internal/installer"
-	"github.com/yellowdking/easytier-hub/internal/service"
+	"github.com/yellowdking/easytier-hub/internal/runner"
 )
 
 func init() {
@@ -20,7 +20,7 @@ func init() {
 		Use:   "install",
 		Short: "安装或升级 EasyTier 核心",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := service.CheckRoot(); err != nil {
+			if err := runner.CheckRoot(); err != nil {
 				return err
 			}
 			a := newApp()
@@ -37,9 +37,9 @@ func init() {
 			fmt.Println("已安装 EasyTier", res.Version)
 			records, _ := a.Store.List()
 			for _, r := range records {
-				if a.Svc.IsActive(r.Meta.Name) {
+				if a.Runner.IsActive(r.Meta.Name) {
 					fmt.Printf("-> 重启实例 %s ...\n", r.Meta.Name)
-					if err := a.Svc.Restart(r.Meta.Name); err != nil {
+					if err := a.Runner.Restart(r.Meta.Name); err != nil {
 						return fmt.Errorf("重启 %s 失败: %w", r.Meta.Name, err)
 					}
 				}

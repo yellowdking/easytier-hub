@@ -1,7 +1,6 @@
-package service
+package runner
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -17,38 +16,35 @@ const (
 	UnitPrefix       = "easytier-hub@"
 )
 
-type Manager struct {
+type SystemdRunner struct {
 	BinDir    string
 	ConfigDir string
 	UnitPath  string
 }
 
-func NewManager(binDir, configDir string) *Manager {
+func NewSystemd(binDir, configDir string) *SystemdRunner {
 	if binDir == "" {
 		binDir = config.DefaultInstallDir
 	}
 	if configDir == "" {
 		configDir = config.DefaultConfigDir
 	}
-	return &Manager{
+	return &SystemdRunner{
 		BinDir:    binDir,
 		ConfigDir: configDir,
 		UnitPath:  UnitTemplatePath,
 	}
 }
 
-func CheckRoot() error {
-	if os.Geteuid() != 0 {
-		return errors.New("需要 root 权限，请使用 sudo 运行")
-	}
-	return nil
+func (m *SystemdRunner) BackendName() string {
+	return "systemd"
 }
 
 func UnitName(instance string) string {
 	return UnitPrefix + instance + ".service"
 }
 
-func (m *Manager) RenderUnitTemplate() string {
+func (m *SystemdRunner) RenderUnitTemplate() string {
 	coreBin := filepath.Join(m.BinDir, "easytier-core")
 	envFile := filepath.Join(m.ConfigDir, "%i.env")
 	cfgFile := filepath.Join(m.ConfigDir, "%i.toml")
@@ -70,7 +66,7 @@ WantedBy=multi-user.target
 `, envFile, coreBin, cfgFile)
 }
 
-func (m *Manager) EnsureUnit() error {
+func (m *SystemdRunner) EnsureReady() error {
 	content := m.RenderUnitTemplate()
 	existing, err := os.ReadFile(m.UnitPath)
 	if err == nil && string(existing) == content {
@@ -85,8 +81,8 @@ func (m *Manager) EnsureUnit() error {
 	return nil
 }
 
-func (m *Manager) EnableAndRestart(instance string) error {
-	if err := m.EnsureUnit(); err != nil {
+func (m *SystemdRunner) EnableAndRestart(instance string) error {
+	if err := m.EnsureReady(); err != nil {
 		return err
 	}
 	unit := UnitName(instance)
@@ -94,25 +90,25 @@ func (m *Manager) EnableAndRestart(instance string) error {
 		return fmt.Errorf("启用服务失败: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	if out, err := exec.Command("systemctl", "restart", unit).CombinedOutput(); err != nil {
-		logs, _ := m.Logs(instance, 20)
+		logs, _ := m.Logs(instance, 25)
 		return fmt.Errorf("启动服务失败: %w (%s)\n%s", err, strings.TrimSpace(string(out)), logs)
 	}
 	return m.waitHealthy(instance, 3*time.Second)
 }
 
-func (m *Manager) Start(instance string) error {
-	if err := m.EnsureUnit(); err != nil {
+func (m *SystemdRunner) Start(instance string) error {
+	if err := m.EnsureReady(); err != nil {
 		return err
 	}
 	unit := UnitName(instance)
 	if out, err := exec.Command("systemctl", "start", unit).CombinedOutput(); err != nil {
-		logs, _ := m.Logs(instance, 20)
+		logs, _ := m.Logs(instance, 25)
 		return fmt.Errorf("启动服务失败: %w (%s)\n%s", err, strings.TrimSpace(string(out)), logs)
 	}
 	return m.waitHealthy(instance, 3*time.Second)
 }
 
-func (m *Manager) Stop(instance string) error {
+func (m *SystemdRunner) Stop(instance string) error {
 	unit := UnitName(instance)
 	if out, err := exec.Command("systemctl", "stop", unit).CombinedOutput(); err != nil {
 		return fmt.Errorf("停止服务失败: %w (%s)", err, strings.TrimSpace(string(out)))
@@ -120,23 +116,23 @@ func (m *Manager) Stop(instance string) error {
 	return nil
 }
 
-func (m *Manager) Restart(instance string) error {
+func (m *SystemdRunner) Restart(instance string) error {
 	unit := UnitName(instance)
 	if out, err := exec.Command("systemctl", "restart", unit).CombinedOutput(); err != nil {
-		logs, _ := m.Logs(instance, 20)
+		logs, _ := m.Logs(instance, 25)
 		return fmt.Errorf("重启服务失败: %w (%s)\n%s", err, strings.TrimSpace(string(out)), logs)
 	}
 	return m.waitHealthy(instance, 3*time.Second)
 }
 
-func (m *Manager) DisableAndStop(instance string) error {
+func (m *SystemdRunner) DisableAndStop(instance string) error {
 	unit := UnitName(instance)
 	_ = exec.Command("systemctl", "stop", unit).Run()
 	_ = exec.Command("systemctl", "disable", unit).Run()
 	return nil
 }
 
-func (m *Manager) State(instance string) string {
+func (m *SystemdRunner) State(instance string) string {
 	out, err := exec.Command("systemctl", "is-active", UnitName(instance)).CombinedOutput()
 	state := strings.TrimSpace(string(out))
 	if state == "" && err != nil {
@@ -145,11 +141,11 @@ func (m *Manager) State(instance string) string {
 	return state
 }
 
-func (m *Manager) IsActive(instance string) bool {
+func (m *SystemdRunner) IsActive(instance string) bool {
 	return m.State(instance) == "active"
 }
 
-func (m *Manager) Logs(instance string, lines int) (string, error) {
+func (m *SystemdRunner) Logs(instance string, lines int) (string, error) {
 	if lines <= 0 {
 		lines = 30
 	}
@@ -157,7 +153,7 @@ func (m *Manager) Logs(instance string, lines int) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-func (m *Manager) RemoveUnit() error {
+func (m *SystemdRunner) CleanupUnit() error {
 	if err := os.Remove(m.UnitPath); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -165,9 +161,8 @@ func (m *Manager) RemoveUnit() error {
 	return nil
 }
 
-func (m *Manager) waitHealthy(instance string, timeout time.Duration) error {
+func (m *SystemdRunner) waitHealthy(instance string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	// Give easytier-core a short moment to parse TOML and bind ports before declaring healthy.
 	time.Sleep(800 * time.Millisecond)
 	for {
 		state := m.State(instance)

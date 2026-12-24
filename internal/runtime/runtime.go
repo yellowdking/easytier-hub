@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -25,6 +26,36 @@ func RouteTable(binDir, rpcPortal string) (string, error) {
 
 func NodeInfo(binDir, rpcPortal string) (string, error) {
 	return runCLI(binDir, rpcPortal, "node")
+}
+
+// VPNPortalInfo returns the raw output from `easytier-cli vpn-portal`.
+func VPNPortalInfo(binDir, rpcPortal string) (string, error) {
+	return runCLI(binDir, rpcPortal, "vpn-portal")
+}
+
+type VPNPortalJSON struct {
+	PortalName   string              `json:"portal_name"`
+	ClientConfig string              `json:"client_config"`
+	Clients      []VPNPortalClientJS `json:"clients"`
+}
+
+type VPNPortalClientJS struct {
+	Name         string `json:"name"`
+	VirtualIP    string `json:"virtual_ip"`
+	ClientConfig string `json:"client_config"`
+}
+
+// VPNPortalJSONInfo queries `easytier-cli -o json vpn-portal` for structured WireGuard configs.
+func VPNPortalJSONInfo(binDir, rpcPortal string) (*VPNPortalJSON, string, error) {
+	raw, err := runCLI(binDir, rpcPortal, "-o", "json", "vpn-portal")
+	if err != nil {
+		return nil, raw, err
+	}
+	var parsed VPNPortalJSON
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+		return nil, raw, nil
+	}
+	return &parsed, raw, nil
 }
 
 func runCLI(binDir, rpcPortal string, args ...string) (string, error) {

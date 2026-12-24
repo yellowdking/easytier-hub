@@ -53,10 +53,18 @@ func init() {
 	serverCmd.Flags().BoolVar(&srv.RelayAllPeerRPC, "relay-all-rpc", false, "是否协助白名单外节点打洞")
 	serverCmd.Flags().Uint64Var(&srv.ForeignLimitMBs, "foreign-limit-mbs", 0, "外部网络中继限速 (MB/s，0 表示不限)")
 	serverCmd.Flags().IntVar(&srv.ListenPort, "port", config.DefaultListenPort, "监听端口")
+	serverCmd.Flags().StringVar(&srv.ExtraListeners, "extra-listeners", "", "额外监听地址（逗号分隔，如 ws://0.0.0.0:11011）")
+	serverCmd.Flags().StringVar(&srv.MappedListeners, "mapped-listeners", "", "公网映射监听地址（NAT 转发场景）")
 	serverCmd.Flags().StringVar(&srv.PublicAddr, "public-addr", "", "对外公网 IP 或域名")
 	serverCmd.Flags().StringVar(&srvIPMode, "ip-mode", string(app.IPModeDHCP), "虚拟 IP 模式: dhcp | static | no_tun")
+	serverCmd.Flags().StringVar(&srv.DHCPSubnet, "dhcp-subnet", "", "自定义 DHCP 初始网段（如 10.144.0.0/24）")
 	serverCmd.Flags().StringVar(&srv.StaticIPv4, "ipv4", "", "手动指定的虚拟 IP")
-	serverCmd.Flags().StringVar(&srv.ProxyCIDRs, "proxy", "", "局域网子网代理 CIDR（逗号或空格分隔）")
+	serverCmd.Flags().StringVar(&srv.ProxyCIDRs, "proxy", "", "局域网子网代理 CIDR（支持 源->映射）")
+	serverCmd.Flags().BoolVar(&srv.EnableExitNode, "enable-exit-node", false, "允许本机作为出口节点")
+	serverCmd.Flags().StringVar(&srv.Socks5Proxy, "socks5", "", "开启 SOCKS5 代理（如 1080 或 127.0.0.1:1080）")
+	serverCmd.Flags().StringVar(&srv.PortForwards, "port-forward", "", "端口转发（如 tcp:0.0.0.0:8080->10.126.126.2:80）")
+	serverCmd.Flags().BoolVar(&srv.AcceptDNS, "accept-dns", false, "开启魔法 DNS")
+	serverCmd.Flags().IntVar(&srv.WireGuardPort, "wg-port", 0, "开启 WireGuard 入口监听端口（UDP，如 51820）")
 	serverCmd.Flags().StringVar(&srv.Mirror, "mirror", "", "GitHub 下载加速前缀")
 
 	var cli app.ClientInput
@@ -91,10 +99,17 @@ func init() {
 	clientCmd.Flags().StringVar(&cli.NetworkName, "network", "", "网络名称")
 	clientCmd.Flags().StringVar(&cli.NetworkSecret, "secret", "", "网络密钥")
 	clientCmd.Flags().StringVar(&cliIPMode, "ip-mode", string(app.IPModeDHCP), "虚拟 IP 模式: dhcp | static")
+	clientCmd.Flags().StringVar(&cli.DHCPSubnet, "dhcp-subnet", "", "自定义 DHCP 初始网段")
 	clientCmd.Flags().StringVar(&cli.StaticIPv4, "ipv4", "", "手动指定的虚拟 IP")
-	clientCmd.Flags().StringVar(&cli.ProxyCIDRs, "proxy", "", "局域网子网代理 CIDR（逗号或空格分隔）")
+	clientCmd.Flags().StringVar(&cli.ProxyCIDRs, "proxy", "", "局域网子网代理 CIDR（支持 源->映射）")
+	clientCmd.Flags().StringVar(&cli.ExitNodes, "exit-nodes", "", "指定出口节点虚拟 IP（逗号分隔）")
+	clientCmd.Flags().BoolVar(&cli.EnableExitNode, "enable-exit-node", false, "允许本机作为出口节点")
+	clientCmd.Flags().StringVar(&cli.Socks5Proxy, "socks5", "", "开启 SOCKS5 代理（如 1080 或 127.0.0.1:1080）")
+	clientCmd.Flags().StringVar(&cli.PortForwards, "port-forward", "", "端口转发（如 tcp:0.0.0.0:8080->10.126.126.2:80）")
+	clientCmd.Flags().BoolVar(&cli.AcceptDNS, "accept-dns", false, "开启魔法 DNS")
 	clientCmd.Flags().BoolVar(&cli.LatencyFirst, "latency-first", false, "优先低延迟路径")
 	clientCmd.Flags().BoolVar(&cli.DisableP2P, "disable-p2p", false, "禁用 P2P 直连")
+	clientCmd.Flags().IntVar(&cli.WireGuardPort, "wg-port", 0, "开启 WireGuard 入口监听端口（UDP）")
 	clientCmd.Flags().StringVar(&cli.Mirror, "mirror", "", "GitHub 下载加速前缀")
 
 	var joinIn app.ClientInput
@@ -124,6 +139,7 @@ func init() {
 	joinCmd.Flags().StringVar(&joinIn.Hostname, "hostname", "", "节点名称")
 	joinCmd.Flags().StringVar(&joinIn.StaticIPv4, "ipv4", "", "手动指定的虚拟 IP")
 	joinCmd.Flags().StringVar(&joinIn.ProxyCIDRs, "proxy", "", "局域网子网代理 CIDR")
+	joinCmd.Flags().StringVar(&joinIn.Socks5Proxy, "socks5", "", "开启 SOCKS5 代理")
 	joinCmd.Flags().StringVar(&joinIn.Mirror, "mirror", "", "GitHub 下载加速前缀")
 
 	tokenCmd := &cobra.Command{

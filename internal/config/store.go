@@ -23,6 +23,41 @@ type InstanceRecord struct {
 	Meta   *InstanceMeta
 }
 
+// managedTopKeys and managedFlagKeys enumerate the exact TOML keys owned by easytier-hub.
+// Any other user-added TOML fields (e.g. [acl], stun_servers, socket_mark) are preserved on Save.
+var managedTopKeys = []string{
+	"instance_name",
+	"hostname",
+	"ipv4",
+	"dhcp",
+	"listeners",
+	"mapped_listeners",
+	"exit_nodes",
+	"socks5_proxy",
+	"network_identity",
+	"peer",
+	"proxy_network",
+	"port_forward",
+	"vpn_portal_config",
+}
+
+var managedFlagKeys = []string{
+	"private_mode",
+	"relay_network_whitelist",
+	"relay_all_peer_rpc",
+	"foreign_relay_bps_limit",
+	"no_tun",
+	"latency_first",
+	"disable_p2p",
+	"enable_exit_node",
+	"enable_encryption",
+	"accept_dns",
+	"enable_kcp_proxy",
+	"enable_quic_proxy",
+	"data_compress_algo",
+	"mtu",
+}
+
 func NewStore(baseDir string) *Store {
 	if baseDir == "" {
 		baseDir = DefaultConfigDir
@@ -75,6 +110,9 @@ func (s *Store) Save(cfg *EasyTierConfig, meta *InstanceMeta) error {
 	if meta.Name == "" {
 		meta.Name = cfg.InstanceName
 	}
+	if meta.Backend == "" {
+		meta.Backend = "systemd"
+	}
 	if meta.RPCPortal == "" {
 		port, err := s.AllocateRPCPort(cfg.InstanceName)
 		if err != nil {
@@ -91,7 +129,7 @@ func (s *Store) Save(cfg *EasyTierConfig, meta *InstanceMeta) error {
 		return fmt.Errorf("create config dir: %w", err)
 	}
 
-	tomlBytes, err := toml.Marshal(cfg)
+	tomlBytes, err := s.marshalPreservingUnknown(cfg)
 	if err != nil {
 		return fmt.Errorf("marshal toml: %w", err)
 	}
@@ -113,6 +151,55 @@ func (s *Store) Save(cfg *EasyTierConfig, meta *InstanceMeta) error {
 	return nil
 }
 
+func (s *Store) marshalPreservingUnknown(cfg *EasyTierConfig) ([]byte, error) {
+	managedBytes, err := toml.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	existingBytes, err := os.ReadFile(s.TOMLPath(cfg.InstanceName))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return managedBytes, nil
+		}
+		return nil, err
+	}
+
+	var existingDoc map[string]any
+	if err := toml.Unmarshal(existingBytes, &existingDoc); err != nil || existingDoc == nil {
+		return managedBytes, nil
+	}
+	var managedDoc map[string]any
+	if err := toml.Unmarshal(managedBytes, &managedDoc); err != nil {
+		return nil, err
+	}
+
+	for _, k := range managedTopKeys {
+		if v, ok := managedDoc[k]; ok {
+			existingDoc[k] = v
+		} else {
+			delete(existingDoc, k)
+		}
+	}
+
+	existingFlags, _ := existingDoc["flags"].(map[string]any)
+	if existingFlags == nil {
+		existingFlags = make(map[string]any)
+	}
+	managedFlags, _ := managedDoc["flags"].(map[string]any)
+	for _, fk := range managedFlagKeys {
+		if managedFlags != nil {
+			if v, ok := managedFlags[fk]; ok {
+				existingFlags[fk] = v
+				continue
+			}
+		}
+		delete(existingFlags, fk)
+	}
+	existingDoc["flags"] = existingFlags
+
+	return toml.Marshal(existingDoc)
+}
+
 func (s *Store) Load(name string) (*InstanceRecord, error) {
 	if err := ValidateInstanceName(name); err != nil {
 		return nil, err
@@ -131,11 +218,15 @@ func (s *Store) Load(name string) (*InstanceRecord, error) {
 
 	meta := &InstanceMeta{
 		Name:      name,
+		Backend:   "systemd",
 		RPCPortal: fmt.Sprintf("127.0.0.1:%d", DefaultRPCPortStart),
 	}
 	if metaBytes, err := os.ReadFile(s.MetaPath(name)); err == nil {
 		if err := json.Unmarshal(metaBytes, meta); err != nil {
 			return nil, fmt.Errorf("parse %s: %w", s.MetaPath(name), err)
+		}
+		if meta.Backend == "" {
+			meta.Backend = "systemd"
 		}
 	} else {
 		if len(cfg.Listeners) > 0 && len(cfg.Peers) == 0 {

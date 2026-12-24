@@ -5,12 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/yellowdking/easytier-hub/internal/config"
 	"github.com/yellowdking/easytier-hub/internal/installer"
+	"github.com/yellowdking/easytier-hub/internal/runner"
 	"github.com/yellowdking/easytier-hub/internal/runtime"
-	"github.com/yellowdking/easytier-hub/internal/service"
 	"github.com/yellowdking/easytier-hub/internal/share"
 )
 
@@ -24,7 +25,7 @@ const (
 
 type App struct {
 	Store  *config.Store
-	Svc    *service.Manager
+	Runner runner.Runner
 	BinDir string
 }
 
@@ -37,7 +38,15 @@ func New(configDir, binDir string) *App {
 	}
 	return &App{
 		Store:  config.NewStore(configDir),
-		Svc:    service.NewManager(binDir, configDir),
+		Runner: runner.NewSystemd(binDir, configDir),
+		BinDir: binDir,
+	}
+}
+
+func NewWithRunner(store *config.Store, r runner.Runner, binDir string) *App {
+	return &App{
+		Store:  store,
+		Runner: r,
 		BinDir: binDir,
 	}
 }
@@ -52,26 +61,41 @@ type ServerInput struct {
 	RelayAllPeerRPC bool
 	ForeignLimitMBs uint64
 	ListenPort      int
+	ExtraListeners  string
+	MappedListeners string
 	PublicAddr      string
 	IPMode          IPMode
+	DHCPSubnet      string
 	StaticIPv4      string
 	ProxyCIDRs      string
+	EnableExitNode  bool
+	Socks5Proxy     string
+	PortForwards    string
+	AcceptDNS       bool
+	WireGuardPort   int
 	Mirror          string
 }
 
 type ClientInput struct {
-	InstanceName  string
-	Hostname      string
-	Token         string
-	NetworkName   string
-	NetworkSecret string
-	PeersRaw      string
-	IPMode        IPMode
-	StaticIPv4    string
-	ProxyCIDRs    string
-	LatencyFirst  bool
-	DisableP2P    bool
-	Mirror        string
+	InstanceName   string
+	Hostname       string
+	Token          string
+	NetworkName    string
+	NetworkSecret  string
+	PeersRaw       string
+	IPMode         IPMode
+	DHCPSubnet     string
+	StaticIPv4     string
+	ProxyCIDRs     string
+	ExitNodes      string
+	EnableExitNode bool
+	Socks5Proxy    string
+	PortForwards   string
+	AcceptDNS      bool
+	LatencyFirst   bool
+	DisableP2P     bool
+	WireGuardPort  int
+	Mirror         string
 }
 
 type ApplyResult struct {
@@ -163,11 +187,27 @@ func (a *App) BuildServerConfig(in ServerInput) (*config.EasyTierConfig, *config
 	default:
 		return nil, nil, fmt.Errorf("不支持的保护模式: %s", protection)
 	}
+	if in.EnableExitNode {
+		flags.EnableExitNode = config.BoolPtr(true)
+	}
+	if in.AcceptDNS {
+		flags.AcceptDNS = config.BoolPtr(true)
+	}
+
+	extraListeners, err := splitListenerList(in.ExtraListeners)
+	if err != nil {
+		return nil, nil, err
+	}
+	mappedListeners, err := splitListenerList(in.MappedListeners)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	cfg := &config.EasyTierConfig{
-		InstanceName: instanceName,
-		Hostname:     hostname,
-		Listeners:    config.BuildServerListeners(port),
+		InstanceName:    instanceName,
+		Hostname:        hostname,
+		Listeners:       config.BuildServerListeners(port, extraListeners...),
+		MappedListeners: mappedListeners,
 		NetworkIdentity: config.NetworkIdentity{
 			NetworkName:   netName,
 			NetworkSecret: secret,
@@ -175,31 +215,11 @@ func (a *App) BuildServerConfig(in ServerInput) (*config.EasyTierConfig, *config
 		Flags: flags,
 	}
 
-	switch in.IPMode {
-	case "", IPModeDHCP:
-		cfg.DHCP = config.BoolPtr(true)
-	case IPModeStatic:
-		if strings.TrimSpace(in.StaticIPv4) == "" {
-			return nil, nil, errors.New("手动指定模式必须填写虚拟 IP")
-		}
-		if err := config.ValidateIPv4(in.StaticIPv4); err != nil {
-			return nil, nil, err
-		}
-		cfg.IPv4 = strings.TrimSpace(in.StaticIPv4)
-		cfg.DHCP = config.BoolPtr(false)
-	case IPModeNoTun:
-		cfg.DHCP = config.BoolPtr(false)
-		cfg.Flags.NoTun = config.BoolPtr(true)
-	default:
-		return nil, nil, fmt.Errorf("不支持的虚拟 IP 模式: %s", in.IPMode)
-	}
-
-	cidrs, err := config.ValidateCIDRList(in.ProxyCIDRs)
-	if err != nil {
+	if err := applyIPMode(cfg, in.IPMode, in.DHCPSubnet, in.StaticIPv4, true); err != nil {
 		return nil, nil, err
 	}
-	for _, c := range cidrs {
-		cfg.ProxyNetworks = append(cfg.ProxyNetworks, config.ProxyNetworkConfig{CIDR: c})
+	if err := applyExtensions(cfg, in.ProxyCIDRs, "", in.Socks5Proxy, in.PortForwards, in.WireGuardPort); err != nil {
+		return nil, nil, err
 	}
 
 	rpcPort, err := a.Store.AllocateRPCPort(instanceName)
@@ -209,6 +229,7 @@ func (a *App) BuildServerConfig(in ServerInput) (*config.EasyTierConfig, *config
 	meta := &config.InstanceMeta{
 		Name:       instanceName,
 		Role:       config.RoleServer,
+		Backend:    a.Runner.BackendName(),
 		Protection: protection,
 		PublicAddr: strings.TrimSpace(in.PublicAddr),
 		ListenPort: port,
@@ -274,10 +295,17 @@ func (a *App) BuildClientConfig(in ClientInput) (*config.EasyTierConfig, *config
 	if in.DisableP2P {
 		flags.DisableP2P = config.BoolPtr(true)
 	}
+	if in.EnableExitNode {
+		flags.EnableExitNode = config.BoolPtr(true)
+	}
+	if in.AcceptDNS {
+		flags.AcceptDNS = config.BoolPtr(true)
+	}
 
 	cfg := &config.EasyTierConfig{
 		InstanceName: instanceName,
 		Hostname:     hostname,
+		Listeners:    []string{},
 		NetworkIdentity: config.NetworkIdentity{
 			NetworkName:   netName,
 			NetworkSecret: secret,
@@ -286,28 +314,11 @@ func (a *App) BuildClientConfig(in ClientInput) (*config.EasyTierConfig, *config
 		Flags: flags,
 	}
 
-	switch in.IPMode {
-	case "", IPModeDHCP:
-		cfg.DHCP = config.BoolPtr(true)
-	case IPModeStatic:
-		if strings.TrimSpace(in.StaticIPv4) == "" {
-			return nil, nil, errors.New("手动指定模式必须填写虚拟 IP")
-		}
-		if err := config.ValidateIPv4(in.StaticIPv4); err != nil {
-			return nil, nil, err
-		}
-		cfg.IPv4 = strings.TrimSpace(in.StaticIPv4)
-		cfg.DHCP = config.BoolPtr(false)
-	default:
-		return nil, nil, fmt.Errorf("不支持的虚拟 IP 模式: %s", in.IPMode)
-	}
-
-	cidrs, err := config.ValidateCIDRList(in.ProxyCIDRs)
-	if err != nil {
+	if err := applyIPMode(cfg, in.IPMode, in.DHCPSubnet, in.StaticIPv4, false); err != nil {
 		return nil, nil, err
 	}
-	for _, c := range cidrs {
-		cfg.ProxyNetworks = append(cfg.ProxyNetworks, config.ProxyNetworkConfig{CIDR: c})
+	if err := applyExtensions(cfg, in.ProxyCIDRs, in.ExitNodes, in.Socks5Proxy, in.PortForwards, in.WireGuardPort); err != nil {
+		return nil, nil, err
 	}
 
 	rpcPort, err := a.Store.AllocateRPCPort(instanceName)
@@ -317,6 +328,7 @@ func (a *App) BuildClientConfig(in ClientInput) (*config.EasyTierConfig, *config
 	meta := &config.InstanceMeta{
 		Name:      instanceName,
 		Role:      config.RoleClient,
+		Backend:   a.Runner.BackendName(),
 		RPCPortal: fmt.Sprintf("127.0.0.1:%d", rpcPort),
 	}
 	if err := config.ValidateInstance(cfg, meta); err != nil {
@@ -326,7 +338,7 @@ func (a *App) BuildClientConfig(in ClientInput) (*config.EasyTierConfig, *config
 }
 
 func (a *App) ApplyServer(ctx context.Context, in ServerInput, progress func(string)) (*ApplyResult, error) {
-	if err := service.CheckRoot(); err != nil {
+	if err := runner.CheckRoot(); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(in.PublicAddr) == "" {
@@ -339,7 +351,7 @@ func (a *App) ApplyServer(ctx context.Context, in ServerInput, progress func(str
 	if err := a.EnsureCoreInstalled(ctx, in.Mirror, progress); err != nil {
 		return nil, err
 	}
-	if err := a.saveAndStartWithRollback(cfg, meta, progress); err != nil {
+	if err := a.SaveAndRestartWithRollback(cfg, meta, progress); err != nil {
 		return nil, err
 	}
 	rec := &config.InstanceRecord{Config: cfg, Meta: meta}
@@ -356,7 +368,7 @@ func (a *App) ApplyServer(ctx context.Context, in ServerInput, progress func(str
 }
 
 func (a *App) ApplyClient(ctx context.Context, in ClientInput, progress func(string)) (*ApplyResult, error) {
-	if err := service.CheckRoot(); err != nil {
+	if err := runner.CheckRoot(); err != nil {
 		return nil, err
 	}
 	cfg, meta, err := a.BuildClientConfig(in)
@@ -366,7 +378,7 @@ func (a *App) ApplyClient(ctx context.Context, in ClientInput, progress func(str
 	if err := a.EnsureCoreInstalled(ctx, in.Mirror, progress); err != nil {
 		return nil, err
 	}
-	if err := a.saveAndStartWithRollback(cfg, meta, progress); err != nil {
+	if err := a.SaveAndRestartWithRollback(cfg, meta, progress); err != nil {
 		return nil, err
 	}
 	return &ApplyResult{
@@ -374,19 +386,183 @@ func (a *App) ApplyClient(ctx context.Context, in ClientInput, progress func(str
 	}, nil
 }
 
-func (a *App) saveAndStartWithRollback(cfg *config.EasyTierConfig, meta *config.InstanceMeta, progress func(string)) error {
+// UpdateInstance persists modified config/meta and restarts the service with automatic rollback on failure.
+func (a *App) UpdateInstance(rec *config.InstanceRecord, progress func(string)) error {
+	if err := runner.CheckRoot(); err != nil {
+		return err
+	}
+	if rec == nil || rec.Config == nil || rec.Meta == nil {
+		return errors.New("无效的实例配置")
+	}
+	return a.SaveAndRestartWithRollback(rec.Config, rec.Meta, progress)
+}
+
+func (a *App) SaveAndRestartWithRollback(cfg *config.EasyTierConfig, meta *config.InstanceMeta, progress func(string)) error {
 	snap := a.Store.Snapshot(cfg.InstanceName)
 	if err := a.Store.Save(cfg, meta); err != nil {
 		return err
 	}
 	if progress != nil {
-		progress(fmt.Sprintf("启动服务 easytier-hub@%s ...", cfg.InstanceName))
+		progress(fmt.Sprintf("应用配置并启动 easytier-hub@%s ...", cfg.InstanceName))
 	}
-	if err := a.Svc.EnableAndRestart(cfg.InstanceName); err != nil {
+	if err := a.Runner.EnableAndRestart(cfg.InstanceName); err != nil {
 		_ = a.Store.Restore(cfg.InstanceName, snap)
+		// Best-effort restore running service if it previously existed.
+		if snap != nil {
+			_ = a.Runner.Restart(cfg.InstanceName)
+		}
 		return err
 	}
 	return nil
+}
+
+func (a *App) EnableWireGuard(instance string, port int, progress func(string)) error {
+	if err := config.ValidatePort(port); err != nil {
+		return err
+	}
+	rec, err := a.Store.Load(instance)
+	if err != nil {
+		return err
+	}
+	if rec.Config.VpnPortalConfig == nil {
+		rec.Config.VpnPortalConfig = &config.VpnPortalConfig{}
+	}
+	if strings.TrimSpace(rec.Config.VpnPortalConfig.WireguardPrivateKey) == "" {
+		key, err := config.GenerateWireGuardPrivateKey()
+		if err != nil {
+			return err
+		}
+		rec.Config.VpnPortalConfig.WireguardPrivateKey = key
+	}
+	rec.Config.VpnPortalConfig.Enabled = config.BoolPtr(true)
+	rec.Config.VpnPortalConfig.WireguardListen = fmt.Sprintf("0.0.0.0:%d", port)
+	return a.UpdateInstance(rec, progress)
+}
+
+func (a *App) DisableWireGuard(instance string, progress func(string)) error {
+	rec, err := a.Store.Load(instance)
+	if err != nil {
+		return err
+	}
+	rec.Config.VpnPortalConfig = nil
+	return a.UpdateInstance(rec, progress)
+}
+
+func (a *App) AddWireGuardClient(instance, clientName, virtualIP string, progress func(string)) error {
+	if err := config.ValidateWGClientName(clientName); err != nil {
+		return err
+	}
+	normIP, err := config.ValidateIPv4CIDRHost(virtualIP)
+	if err != nil {
+		return err
+	}
+	rec, err := a.Store.Load(instance)
+	if err != nil {
+		return err
+	}
+	if rec.Config.VpnPortalConfig == nil {
+		key, err := config.GenerateWireGuardPrivateKey()
+		if err != nil {
+			return err
+		}
+		rec.Config.VpnPortalConfig = &config.VpnPortalConfig{
+			Enabled:             config.BoolPtr(true),
+			WireguardListen:     fmt.Sprintf("0.0.0.0:%d", config.DefaultWireGuardPort),
+			WireguardPrivateKey: key,
+		}
+	} else {
+		if strings.TrimSpace(rec.Config.VpnPortalConfig.WireguardPrivateKey) == "" {
+			key, err := config.GenerateWireGuardPrivateKey()
+			if err != nil {
+				return err
+			}
+			rec.Config.VpnPortalConfig.WireguardPrivateKey = key
+		}
+		rec.Config.VpnPortalConfig.Enabled = config.BoolPtr(true)
+	}
+	for _, c := range rec.Config.VpnPortalConfig.Clients {
+		if c.Name == clientName {
+			return fmt.Errorf("WireGuard 客户端 %s 已存在", clientName)
+		}
+	}
+	rec.Config.VpnPortalConfig.Clients = append(rec.Config.VpnPortalConfig.Clients, config.VpnPortalClientConfig{
+		Name:      clientName,
+		VirtualIP: normIP,
+	})
+	return a.UpdateInstance(rec, progress)
+}
+
+func (a *App) RemoveWireGuardClient(instance, clientName string, progress func(string)) error {
+	rec, err := a.Store.Load(instance)
+	if err != nil {
+		return err
+	}
+	if rec.Config.VpnPortalConfig == nil {
+		return errors.New("该实例未开启 WireGuard 入口")
+	}
+	filtered := make([]config.VpnPortalClientConfig, 0, len(rec.Config.VpnPortalConfig.Clients))
+	found := false
+	for _, c := range rec.Config.VpnPortalConfig.Clients {
+		if c.Name == clientName {
+			found = true
+			continue
+		}
+		filtered = append(filtered, c)
+	}
+	if !found {
+		return fmt.Errorf("未找到 WireGuard 客户端: %s", clientName)
+	}
+	rec.Config.VpnPortalConfig.Clients = filtered
+	return a.UpdateInstance(rec, progress)
+}
+
+func (a *App) ExportWireGuardConfig(instance, clientName string) (string, error) {
+	rec, err := a.Store.Load(instance)
+	if err != nil {
+		return "", err
+	}
+	if !a.Runner.IsActive(rec.Meta.Name) {
+		return "", errors.New("实例未运行，请先启动后再导出 WireGuard 配置")
+	}
+	parsed, raw, err := runtime.VPNPortalJSONInfo(a.BinDir, rec.Meta.RPCPortal)
+	if err != nil {
+		return "", err
+	}
+	if parsed != nil && clientName != "" {
+		for _, c := range parsed.Clients {
+			if c.Name == clientName && strings.TrimSpace(c.ClientConfig) != "" {
+				return rewriteWGEndpoint(strings.TrimSpace(c.ClientConfig), rec.Meta.PublicAddr), nil
+			}
+		}
+	}
+	// Fall back to human-readable output from `easytier-cli vpn-portal`
+	if txt, err := runtime.VPNPortalInfo(a.BinDir, rec.Meta.RPCPortal); err == nil && txt != "" {
+		return rewriteWGEndpoint(txt, rec.Meta.PublicAddr), nil
+	}
+	return rewriteWGEndpoint(raw, rec.Meta.PublicAddr), nil
+}
+
+// rewriteWGEndpoint replaces wildcard "Endpoint = 0.0.0.0:<port> ..." with the server's public address when known.
+func rewriteWGEndpoint(conf, publicAddr string) string {
+	publicAddr = strings.TrimSpace(publicAddr)
+	if publicAddr == "" {
+		return conf
+	}
+	lines := strings.Split(conf, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "Endpoint = 0.0.0.0:") && !strings.HasPrefix(trimmed, "Endpoint = [::]:") {
+			continue
+		}
+		if idx := strings.Index(trimmed, "#"); idx >= 0 {
+			trimmed = strings.TrimSpace(trimmed[:idx])
+		}
+		if colon := strings.LastIndex(trimmed, ":"); colon >= 0 {
+			port := trimmed[colon+1:]
+			lines[i] = fmt.Sprintf("Endpoint = %s:%s", publicAddr, port)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func BuildJoinToken(rec *config.InstanceRecord) (string, error) {
@@ -408,28 +584,28 @@ func BuildJoinToken(rec *config.InstanceRecord) (string, error) {
 }
 
 func (a *App) RemoveInstance(name string) error {
-	if err := service.CheckRoot(); err != nil {
+	if err := runner.CheckRoot(); err != nil {
 		return err
 	}
 	if err := config.ValidateInstanceName(name); err != nil {
 		return err
 	}
-	_ = a.Svc.DisableAndStop(name)
+	_ = a.Runner.DisableAndStop(name)
 	return a.Store.Delete(name)
 }
 
 func (a *App) Uninstall(purge bool) error {
-	if err := service.CheckRoot(); err != nil {
+	if err := runner.CheckRoot(); err != nil {
 		return err
 	}
 	records, _ := a.Store.List()
 	for _, r := range records {
-		_ = a.Svc.DisableAndStop(r.Meta.Name)
+		_ = a.Runner.DisableAndStop(r.Meta.Name)
 		if purge {
 			_ = a.Store.Delete(r.Meta.Name)
 		}
 	}
-	if err := a.Svc.RemoveUnit(); err != nil {
+	if err := a.Runner.CleanupUnit(); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(a.BinDir); err != nil {
@@ -439,4 +615,95 @@ func (a *App) Uninstall(purge bool) error {
 		_ = os.RemoveAll("/etc/easytier-hub")
 	}
 	return nil
+}
+
+func applyIPMode(cfg *config.EasyTierConfig, mode IPMode, dhcpSubnet, staticIP string, allowNoTun bool) error {
+	switch mode {
+	case "", IPModeDHCP:
+		cfg.IPv4 = ""
+		cfg.Flags.NoTun = nil
+		subnet := strings.TrimSpace(dhcpSubnet)
+		if subnet != "" {
+			cfg.DHCP = subnet
+		} else {
+			cfg.DHCP = true
+		}
+	case IPModeStatic:
+		if strings.TrimSpace(staticIP) == "" {
+			return errors.New("手动指定模式必须填写虚拟 IP")
+		}
+		if err := config.ValidateIPv4(staticIP); err != nil {
+			return err
+		}
+		cfg.IPv4 = strings.TrimSpace(staticIP)
+		cfg.DHCP = false
+		cfg.Flags.NoTun = nil
+	case IPModeNoTun:
+		if !allowNoTun {
+			return errors.New("仅中继模式仅适用于服务端")
+		}
+		cfg.IPv4 = ""
+		cfg.DHCP = false
+		cfg.Flags.NoTun = config.BoolPtr(true)
+	default:
+		return fmt.Errorf("不支持的虚拟 IP 模式: %s", mode)
+	}
+	return nil
+}
+
+func applyExtensions(cfg *config.EasyTierConfig, proxyCIDRs, exitNodes, socks5, portForwards string, wgPort int) error {
+	proxies, err := config.ParseProxyNetworks(proxyCIDRs)
+	if err != nil {
+		return err
+	}
+	cfg.ProxyNetworks = proxies
+
+	exits, err := config.ValidateExitNodes(exitNodes)
+	if err != nil {
+		return err
+	}
+	cfg.ExitNodes = exits
+
+	s5, err := config.NormalizeSocks5Proxy(socks5)
+	if err != nil {
+		return err
+	}
+	cfg.Socks5Proxy = s5
+
+	pfs, err := config.ParsePortForwardList(portForwards)
+	if err != nil {
+		return err
+	}
+	cfg.PortForwards = pfs
+
+	if wgPort > 0 {
+		if err := config.ValidatePort(wgPort); err != nil {
+			return err
+		}
+		key, err := config.GenerateWireGuardPrivateKey()
+		if err != nil {
+			return err
+		}
+		cfg.VpnPortalConfig = &config.VpnPortalConfig{
+			Enabled:             config.BoolPtr(true),
+			WireguardListen:     "0.0.0.0:" + strconv.Itoa(wgPort),
+			WireguardPrivateKey: key,
+		}
+	}
+	return nil
+}
+
+func splitListenerList(raw string) ([]string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	replacer := strings.NewReplacer(",", " ", ";", " ", "\n", " ", "\t", " ")
+	tokens := strings.Fields(replacer.Replace(raw))
+	for _, tok := range tokens {
+		if err := config.ValidateListenerURI(tok); err != nil {
+			return nil, err
+		}
+	}
+	return tokens, nil
 }

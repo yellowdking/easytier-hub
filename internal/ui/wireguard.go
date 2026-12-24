@@ -1,0 +1,262 @@
+package ui
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/charmbracelet/huh"
+	"github.com/yellowdking/easytier-hub/internal/app"
+	"github.com/yellowdking/easytier-hub/internal/config"
+)
+
+func RunWireGuardMenu(a *app.App, instanceName string) error {
+	var (
+		rec *config.InstanceRecord
+		err error
+	)
+	if instanceName != "" {
+		rec, err = a.Store.Load(instanceName)
+	} else {
+		rec, err = pickInstance(a, "选择要配置 WireGuard 入口的实例")
+	}
+	if err != nil {
+		return err
+	}
+	if rec == nil {
+		fmt.Println(warnStyle.Render("暂无已配置实例，请先配置服务端或客户端"))
+		waitEnter()
+		return nil
+	}
+
+	for {
+		rec, err = a.Store.Load(rec.Meta.Name)
+		if err != nil {
+			return err
+		}
+
+		fmt.Println()
+		fmt.Printf("%s  实例 %s\n", titleStyle.Render("WireGuard 入口"), rec.Meta.Name)
+		if rec.Config.VpnPortalConfig == nil {
+			fmt.Println(dimStyle.Render("状态: 未开启"))
+		} else {
+			fmt.Printf("状态: %s | 监听: %s | 客户端数: %d\n",
+				okStyle.Render("已开启"),
+				rec.Config.VpnPortalConfig.WireguardListen,
+				len(rec.Config.VpnPortalConfig.Clients),
+			)
+			for _, c := range rec.Config.VpnPortalConfig.Clients {
+				fmt.Printf("  - %s (%s)\n", c.Name, c.VirtualIP)
+			}
+		}
+		fmt.Println()
+
+		var opts []huh.Option[string]
+		if rec.Config.VpnPortalConfig == nil {
+			opts = append(opts, huh.NewOption("开启 WireGuard 入口 — 设置 UDP 监听端口", "enable"))
+		} else {
+			opts = append(opts,
+				huh.NewOption("添加 WireGuard 客户端 — 分配虚拟 IP 并生成接入配置", "add_client"),
+				huh.NewOption("查看 / 导出客户端配置 — 打印或保存 .conf 文件", "export"),
+				huh.NewOption("修改监听端口", "enable"),
+				huh.NewOption("删除 WireGuard 客户端", "remove_client"),
+				huh.NewOption("关闭 WireGuard 入口", "disable"),
+			)
+		}
+		opts = append(opts, huh.NewOption("返回", "back"))
+
+		var action string
+		form := huh.NewForm(huh.NewGroup(
+			huh.NewSelect[string]().Title("选择操作").Options(opts...).Value(&action),
+		))
+		if err := form.Run(); err != nil {
+			if errors.Is(err, huh.ErrUserAborted) {
+				return nil
+			}
+			return err
+		}
+
+		switch action {
+		case "enable":
+			err = wgEnableFlow(a, rec)
+		case "add_client":
+			err = wgAddClientFlow(a, rec)
+		case "remove_client":
+			err = wgRemoveClientFlow(a, rec)
+		case "export":
+			err = wgExportFlow(a, rec)
+		case "disable":
+			err = wgDisableFlow(a, rec)
+		case "back":
+			return nil
+		}
+
+		if err != nil && !errors.Is(err, huh.ErrUserAborted) {
+			fmt.Println(errStyle.Render("操作失败: " + err.Error()))
+		}
+		waitEnter()
+	}
+}
+
+func wgEnableFlow(a *app.App, rec *config.InstanceRecord) error {
+	portStr := strconv.Itoa(config.DefaultWireGuardPort)
+	if rec.Config.VpnPortalConfig != nil {
+		if idx := strings.LastIndex(rec.Config.VpnPortalConfig.WireguardListen, ":"); idx >= 0 {
+			portStr = rec.Config.VpnPortalConfig.WireguardListen[idx+1:]
+		}
+	}
+	form := huh.NewForm(huh.NewGroup(
+		huh.NewInput().
+			Title("WireGuard 监听端口（UDP）").
+			Placeholder("51820").
+			Value(&portStr).
+			Validate(validatePortInput),
+	))
+	if err := form.Run(); err != nil {
+		return err
+	}
+	port, _ := strconv.Atoi(strings.TrimSpace(portStr))
+	if err := a.EnableWireGuard(rec.Meta.Name, port, printProgress); err != nil {
+		return err
+	}
+	fmt.Println(okStyle.Render(fmt.Sprintf("WireGuard 入口已开启（UDP %d）", port)))
+	return nil
+}
+
+func wgAddClientFlow(a *app.App, rec *config.InstanceRecord) error {
+	name := ""
+	virtualIP := suggestNextWGIP(rec)
+
+	form := huh.NewForm(huh.NewGroup(
+		huh.NewInput().
+			Title("客户端名称").
+			Placeholder("如 phone、ipad、laptop").
+			Value(&name).
+			Validate(config.ValidateWGClientName),
+		huh.NewInput().
+			Title("客户端虚拟 IP（与 EasyTier 同网段）").
+			Placeholder("如 10.126.126.200/24").
+			Value(&virtualIP).
+			Validate(func(s string) error {
+				_, err := config.ValidateIPv4CIDRHost(s)
+				return err
+			}),
+	))
+	if err := form.Run(); err != nil {
+		return err
+	}
+	if err := a.AddWireGuardClient(rec.Meta.Name, strings.TrimSpace(name), strings.TrimSpace(virtualIP), printProgress); err != nil {
+		return err
+	}
+	fmt.Println(okStyle.Render(fmt.Sprintf("已添加 WireGuard 客户端 %s", name)))
+	if conf, err := a.ExportWireGuardConfig(rec.Meta.Name, strings.TrimSpace(name)); err == nil && conf != "" {
+		fmt.Println("\n客户端 WireGuard 配置:")
+		fmt.Println(conf)
+	}
+	return nil
+}
+
+func wgRemoveClientFlow(a *app.App, rec *config.InstanceRecord) error {
+	if rec.Config.VpnPortalConfig == nil || len(rec.Config.VpnPortalConfig.Clients) == 0 {
+		fmt.Println(warnStyle.Render("暂无 WireGuard 客户端"))
+		return nil
+	}
+	opts := make([]huh.Option[string], 0, len(rec.Config.VpnPortalConfig.Clients))
+	for _, c := range rec.Config.VpnPortalConfig.Clients {
+		opts = append(opts, huh.NewOption(fmt.Sprintf("%s (%s)", c.Name, c.VirtualIP), c.Name))
+	}
+	var target string
+	if err := huh.NewForm(huh.NewGroup(
+		huh.NewSelect[string]().Title("选择要删除的客户端").Options(opts...).Value(&target),
+	)).Run(); err != nil {
+		return err
+	}
+	if err := a.RemoveWireGuardClient(rec.Meta.Name, target, printProgress); err != nil {
+		return err
+	}
+	fmt.Println(okStyle.Render("已删除客户端 " + target))
+	return nil
+}
+
+func wgExportFlow(a *app.App, rec *config.InstanceRecord) error {
+	clientName := ""
+	if rec.Config.VpnPortalConfig != nil && len(rec.Config.VpnPortalConfig.Clients) > 0 {
+		opts := make([]huh.Option[string], 0, len(rec.Config.VpnPortalConfig.Clients)+1)
+		for _, c := range rec.Config.VpnPortalConfig.Clients {
+			opts = append(opts, huh.NewOption(fmt.Sprintf("%s (%s)", c.Name, c.VirtualIP), c.Name))
+		}
+		opts = append(opts, huh.NewOption("全部信息", ""))
+		if err := huh.NewForm(huh.NewGroup(
+			huh.NewSelect[string]().Title("选择导出对象").Options(opts...).Value(&clientName),
+		)).Run(); err != nil {
+			return err
+		}
+	}
+	conf, err := a.ExportWireGuardConfig(rec.Meta.Name, clientName)
+	if err != nil {
+		return err
+	}
+	fmt.Println()
+	fmt.Println(conf)
+
+	if clientName != "" {
+		savePath := ""
+		if err := huh.NewForm(huh.NewGroup(
+			huh.NewInput().
+				Title("保存到文件（可选）").
+				Placeholder(fmt.Sprintf("留空不保存，或输入路径如 ./%s.conf", clientName)).
+				Value(&savePath),
+		)).Run(); err == nil && strings.TrimSpace(savePath) != "" {
+			cleanPath := filepath.Clean(strings.TrimSpace(savePath))
+			if err := os.WriteFile(cleanPath, []byte(conf+"\n"), 0o600); err != nil {
+				return err
+			}
+			fmt.Println(okStyle.Render("已保存到 " + cleanPath))
+		}
+	}
+	return nil
+}
+
+func wgDisableFlow(a *app.App, rec *config.InstanceRecord) error {
+	confirm := false
+	if err := huh.NewForm(huh.NewGroup(
+		huh.NewConfirm().
+			Title("确认关闭 WireGuard 入口？").
+			Affirmative("关闭").
+			Negative("取消").
+			Value(&confirm),
+	)).Run(); err != nil {
+		return err
+	}
+	if !confirm {
+		return nil
+	}
+	if err := a.DisableWireGuard(rec.Meta.Name, printProgress); err != nil {
+		return err
+	}
+	fmt.Println(okStyle.Render("WireGuard 入口已关闭"))
+	return nil
+}
+
+func suggestNextWGIP(rec *config.InstanceRecord) string {
+	used := 200
+	if rec.Config.VpnPortalConfig != nil {
+		used += len(rec.Config.VpnPortalConfig.Clients)
+	}
+	if used > 250 {
+		used = 250
+	}
+	// If static IPv4 is set, match its /24 prefix; otherwise use default EasyTier DHCP subnet 10.126.126.x/24.
+	prefix := "10.126.126"
+	if rec.Config.IPv4 != "" {
+		ipOnly := strings.SplitN(rec.Config.IPv4, "/", 2)[0]
+		parts := strings.Split(ipOnly, ".")
+		if len(parts) == 4 {
+			prefix = strings.Join(parts[:3], ".")
+		}
+	}
+	return fmt.Sprintf("%s.%d/24", prefix, used)
+}

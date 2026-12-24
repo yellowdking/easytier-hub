@@ -7,11 +7,24 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/yellowdking/easytier-hub/internal/config"
-	"github.com/yellowdking/easytier-hub/internal/service"
+	"github.com/yellowdking/easytier-hub/internal/runner"
 	"github.com/yellowdking/easytier-hub/internal/ui"
 )
 
 func init() {
+	editCmd := &cobra.Command{
+		Use:   "edit [instance]",
+		Short: "交互式修改已有实例配置",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := ""
+			if len(args) == 1 {
+				name = args[0]
+			}
+			return ui.RunEditMenu(newApp(), name)
+		},
+	}
+
 	statusCmd := &cobra.Command{
 		Use:   "status [instance]",
 		Short: "查看实例运行状态与节点表",
@@ -55,7 +68,7 @@ func init() {
 				return nil
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-			fmt.Fprintln(w, "实例\t角色\t网络\t保护\t状态")
+			fmt.Fprintln(w, "实例\t角色\t网络\t保护\tWireGuard\t状态")
 			for _, r := range records {
 				role := "客户端"
 				prot := "-"
@@ -67,11 +80,15 @@ func init() {
 						prot = "仅本网络"
 					}
 				}
-				state := a.Svc.State(r.Meta.Name)
+				wg := "-"
+				if r.Config.VpnPortalConfig != nil {
+					wg = r.Config.VpnPortalConfig.WireguardListen
+				}
+				state := a.Runner.State(r.Meta.Name)
 				if state == "active" {
 					state = "运行中"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.Meta.Name, role, r.Config.NetworkIdentity.NetworkName, prot, state)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Meta.Name, role, r.Config.NetworkIdentity.NetworkName, prot, wg, state)
 			}
 			return w.Flush()
 		},
@@ -82,11 +99,10 @@ func init() {
 		Short: "启动实例",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := service.CheckRoot(); err != nil {
+			if err := runner.CheckRoot(); err != nil {
 				return err
 			}
-			name := defaultInstanceArg(args)
-			return newApp().Svc.Start(name)
+			return newApp().Runner.Start(defaultInstanceArg(args))
 		},
 	}
 
@@ -95,11 +111,10 @@ func init() {
 		Short: "停止实例",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := service.CheckRoot(); err != nil {
+			if err := runner.CheckRoot(); err != nil {
 				return err
 			}
-			name := defaultInstanceArg(args)
-			return newApp().Svc.Stop(name)
+			return newApp().Runner.Stop(defaultInstanceArg(args))
 		},
 	}
 
@@ -108,11 +123,10 @@ func init() {
 		Short: "重启实例",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := service.CheckRoot(); err != nil {
+			if err := runner.CheckRoot(); err != nil {
 				return err
 			}
-			name := defaultInstanceArg(args)
-			return newApp().Svc.Restart(name)
+			return newApp().Runner.Restart(defaultInstanceArg(args))
 		},
 	}
 
@@ -122,8 +136,7 @@ func init() {
 		Short: "查看实例日志",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name := defaultInstanceArg(args)
-			out, err := newApp().Svc.Logs(name, logLines)
+			out, err := newApp().Runner.Logs(defaultInstanceArg(args), logLines)
 			if out != "" {
 				fmt.Println(out)
 			}
@@ -145,7 +158,7 @@ func init() {
 		},
 	}
 
-	rootCmd.AddCommand(statusCmd, listCmd, startCmd, stopCmd, restartCmd, logsCmd, removeCmd)
+	rootCmd.AddCommand(editCmd, statusCmd, listCmd, startCmd, stopCmd, restartCmd, logsCmd, removeCmd)
 }
 
 func defaultInstanceArg(args []string) string {
